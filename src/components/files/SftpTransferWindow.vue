@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { open } from "@tauri-apps/plugin-dialog";
-import { ArrowUp, File, Folder, HardDrive, LoaderCircle, RefreshCw, Server } from "lucide-vue-next";
+import { ArrowUp, Download, File, Folder, HardDrive, LoaderCircle, RefreshCw, Server } from "lucide-vue-next";
 import DialogHost from "@/components/dialogs/DialogHost.vue";
 import Toasts from "@/components/common/Toasts.vue";
 import { connectionsApi } from "@/modules/connections/api";
@@ -29,9 +29,14 @@ const localLoading = ref(false);
 const localError = ref("");
 const dragOver = ref(false);
 const transferring = ref<string | null>(null);
+const selectedRemotePath = ref<string | null>(null);
 
 const remoteParent = computed(() => (remoteDirectory.value ? parentRemotePath(remoteDirectory.value.path) : null));
 const isAtLocalRoot = computed(() => localDirectory.value?.path === localRoot.value);
+const selectedRemoteFile = computed(
+  () =>
+    remoteDirectory.value?.entries.find((entry) => entry.path === selectedRemotePath.value && !entry.is_dir) ?? null,
+);
 
 function parentRemotePath(path: string): string | null {
   const trimmed = path.replace(/\/+$/, "");
@@ -53,10 +58,17 @@ function formatSize(size: number | null): string {
   return `${value.toFixed(value < 10 ? 1 : 0)} ${units[unit]}`;
 }
 
+function formatTimestamp(timestamp: string | null): string {
+  if (!timestamp) return "Unavailable (SFTP v3)";
+  const date = new Date(timestamp);
+  return Number.isNaN(date.getTime()) ? timestamp : date.toLocaleString();
+}
+
 async function loadRemote(path = remoteDirectory.value?.path ?? ".") {
   if (!connection.value) return;
   remoteLoading.value = true;
   remoteError.value = "";
+  selectedRemotePath.value = null;
   try {
     remoteDirectory.value = await sshApi.listRemoteDir(connection.value.id, path);
   } catch (error) {
@@ -81,20 +93,22 @@ async function loadLocal(path: string): Promise<LocalDirectory | null> {
   }
 }
 
-async function chooseLocalFolder() {
+async function chooseLocalFolder(): Promise<LocalDirectory | null> {
   try {
     const selected = await open({
       directory: true,
       multiple: false,
       title: "Choose a local download folder",
     });
-    if (typeof selected !== "string") return;
+    if (typeof selected !== "string") return null;
     localRoot.value = null;
     localDirectory.value = null;
     const directory = await loadLocal(selected);
     if (directory) localRoot.value = directory.path;
+    return directory;
   } catch (error) {
     toasts.error("Cannot open local folder", toAppError(error).message);
+    return null;
   }
 }
 
@@ -143,13 +157,8 @@ function droppedFile(event: DragEvent): { path: string; name: string } | null {
   return null;
 }
 
-async function dropFile(event: DragEvent, target: LocalFileEntry | LocalDirectory) {
-  event.preventDefault();
-  event.stopPropagation();
-  dragOver.value = false;
-  const file = droppedFile(event);
-  if (!file || !connection.value || transferring.value) return;
-
+async function downloadFile(file: { path: string; name: string }, target: LocalFileEntry | LocalDirectory) {
+  if (!connection.value || transferring.value) return;
   transferring.value = file.path;
   try {
     let savedPath: string;
@@ -173,6 +182,22 @@ async function dropFile(event: DragEvent, target: LocalFileEntry | LocalDirector
   } finally {
     transferring.value = null;
   }
+}
+
+async function downloadSelectedFile() {
+  const file = selectedRemoteFile.value;
+  if (!file) return;
+  let destination = localDirectory.value;
+  if (!destination) destination = await chooseLocalFolder();
+  if (destination) await downloadFile(file, destination);
+}
+
+async function dropFile(event: DragEvent, target: LocalFileEntry | LocalDirectory) {
+  event.preventDefault();
+  event.stopPropagation();
+  dragOver.value = false;
+  const file = droppedFile(event);
+  if (file) await downloadFile(file, target);
 }
 
 onMounted(async () => {
@@ -251,18 +276,51 @@ onMounted(async () => {
           <button
             v-for="entry in remoteDirectory?.entries"
             :key="entry.path"
-            class="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-hover"
-            :class="!entry.is_dir ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'"
+            class="flex w-full flex-col items-stretch gap-1 rounded px-2 py-1.5 text-left text-xs hover:bg-hover"
+            :class="[
+              !entry.is_dir ? 'cursor-grab active:cursor-grabbing' : 'cursor-default',
+              selectedRemotePath === entry.path ? 'bg-accent-soft text-fg' : '',
+            ]"
             :draggable="!entry.is_dir"
-            :title="entry.is_dir ? 'Double-click to open folder' : 'Drag this file to a local folder'"
+            :title="
+              entry.is_dir ? 'Double-click to open folder' : 'Click to select, then Download or drag to a local folder'
+            "
+            @click="!entry.is_dir && (selectedRemotePath = entry.path)"
             @dblclick="entry.is_dir && loadRemote(entry.path)"
             @dragstart="startDrag($event, entry)"
           >
-            <Folder v-if="entry.is_dir" :size="15" class="shrink-0 text-accent" />
-            <File v-else :size="15" class="shrink-0 text-fg-subtle" />
-            <span class="min-w-0 flex-1 truncate">{{ entry.name }}</span>
-            <span v-if="!entry.is_dir" class="shrink-0 text-[10px] text-fg-subtle">{{ formatSize(entry.size) }}</span>
-            <LoaderCircle v-if="transferring === entry.path" :size="13" class="animate-spin text-accent" />
+            <span class="flex min-w-0 items-center gap-2">
+              <Folder v-if="entry.is_dir" :size="15" class="shrink-0 text-accent" />
+              <File v-else :size="15" class="shrink-0 text-fg-subtle" />
+              <span class="min-w-0 flex-1 truncate">{{ entry.name }}</span>
+              <span v-if="!entry.is_dir" class="shrink-0 text-[10px] text-fg-subtle">
+                {{ formatSize(entry.size) }}
+              </span>
+              <LoaderCircle v-if="transferring === entry.path" :size="13" class="animate-spin text-accent" />
+            </span>
+            <span class="ml-[23px] block truncate text-[10px] text-fg-subtle">
+              <span :title="entry.created_at ?? 'SFTP v3 does not provide creation time'">
+                Created: {{ formatTimestamp(entry.created_at) }}
+              </span>
+              · Modified: {{ formatTimestamp(entry.modified_at) }}
+            </span>
+            <span class="ml-[23px] block truncate text-[10px] text-fg-subtle">
+              Owner: {{ entry.owner ?? "Unknown" }} · Group: {{ entry.group ?? "Unknown" }} · Permissions:
+              {{ entry.permissions ?? "Unknown" }}
+            </span>
+          </button>
+        </div>
+        <div class="flex h-11 shrink-0 items-center gap-2 border-t border-line bg-surface-2 px-3">
+          <span class="min-w-0 flex-1 truncate text-xs text-fg-muted">
+            {{ selectedRemoteFile?.name ?? "Select a file to download" }}
+          </span>
+          <button
+            class="btn btn-primary h-7 shrink-0 text-xs"
+            :disabled="!selectedRemoteFile || !!transferring"
+            title="Download the selected file to the current local folder"
+            @click="downloadSelectedFile"
+          >
+            <Download :size="13" /> Download
           </button>
         </div>
       </section>

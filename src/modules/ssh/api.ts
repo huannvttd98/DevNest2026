@@ -23,6 +23,11 @@ export interface RemoteFileEntry {
   path: string;
   is_dir: boolean;
   size: number | null;
+  created_at: string | null;
+  modified_at: string | null;
+  owner: string | null;
+  group: string | null;
+  permissions: string | null;
 }
 
 export interface RemoteDirectory {

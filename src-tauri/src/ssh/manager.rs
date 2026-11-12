@@ -59,6 +59,51 @@ pub struct RemoteFileEntry {
     pub path: String,
     pub is_dir: bool,
     pub size: Option<u64>,
+    pub created_at: Option<String>,
+    pub modified_at: Option<String>,
+    pub owner: Option<String>,
+    pub group: Option<String>,
+    pub permissions: Option<String>,
+}
+
+fn format_permissions(mode: u32) -> String {
+    let mode = mode & 0o7777;
+    let bits = [
+        (0o400, 'r'),
+        (0o200, 'w'),
+        (0o100, 'x'),
+        (0o040, 'r'),
+        (0o020, 'w'),
+        (0o010, 'x'),
+        (0o004, 'r'),
+        (0o002, 'w'),
+        (0o001, 'x'),
+    ];
+    let mut symbolic = String::with_capacity(9);
+    for (bit, character) in &bits {
+        symbolic.push(if mode & *bit != 0 { *character } else { '-' });
+    }
+    if mode & 0o4000 != 0 {
+        symbolic.replace_range(2..3, if mode & 0o0100 != 0 { "s" } else { "S" });
+    }
+    if mode & 0o2000 != 0 {
+        symbolic.replace_range(5..6, if mode & 0o0010 != 0 { "s" } else { "S" });
+    }
+    if mode & 0o1000 != 0 {
+        symbolic.replace_range(8..9, if mode & 0o0001 != 0 { "t" } else { "T" });
+    }
+    format!("{symbolic} ({mode:04o})")
+}
+
+#[cfg(test)]
+mod remote_file_metadata_tests {
+    use super::format_permissions;
+
+    #[test]
+    fn formats_unix_permissions() {
+        assert_eq!(format_permissions(0o100755), "rwxr-xr-x (0755)");
+        assert_eq!(format_permissions(0o104750), "rwsr-x--- (4750)");
+    }
 }
 
 struct LiveConnection {
@@ -334,6 +379,18 @@ impl SshManager {
                     path: entry.path(),
                     is_dir: metadata.is_dir(),
                     size: metadata.size,
+                    created_at: None,
+                    modified_at: metadata
+                        .mtime
+                        .and_then(|seconds| chrono::DateTime::from_timestamp(i64::from(seconds), 0))
+                        .map(|timestamp| timestamp.to_rfc3339()),
+                    owner: metadata
+                        .user
+                        .or_else(|| metadata.uid.map(|uid| format!("UID {uid}"))),
+                    group: metadata
+                        .group
+                        .or_else(|| metadata.gid.map(|gid| format!("GID {gid}"))),
+                    permissions: metadata.permissions.map(format_permissions),
                 }
             })
             .collect::<Vec<_>>();

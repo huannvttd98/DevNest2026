@@ -17,7 +17,9 @@ Built with Tauri 2 · Vue 3 · TypeScript · Rust · Tailwind CSS · xterm.js ·
 - **SSH Terminal** — xterm.js, multiple tabs (rename, close, Ctrl+Tab), resize sync, search,
   copy/paste, clickable links (Ctrl+click), disconnect detection and reconnect that keeps scrollback.
 - **SSH file download** — open a separate SFTP window from the active terminal, browse remote files and local
-  folders, then drag a remote file to a local folder; replacing an existing file requires confirmation.
+  folders, then use Download or drag a remote file to a local folder. The remote list shows modification time,
+  owner/group, and permissions; creation time is unavailable with SFTP v3. Replacing an existing file requires
+  confirmation.
 - **Info panel** (toggle) — host, port, user, auth, status, host-key fingerprint.
 - Dark / light / system theme, loading / empty / error states.
 
