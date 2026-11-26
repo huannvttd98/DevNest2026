@@ -13,12 +13,14 @@ use std::sync::{Arc, Mutex, Weak};
 use russh::client::Handle;
 use russh_sftp::client::SftpSession;
 use serde::Serialize;
-use tokio::io::{AsyncWriteExt, copy};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, copy};
 
 use super::client::{self, ClientHandler, Credentials, HostKeyInfo, Target};
 use super::terminal::{Terminal, TerminalSink};
 use crate::database::known_hosts::KnownHost;
 use crate::error::{AppError, AppResult, ErrorCode};
+
+const MAX_DOCUMENT_PREVIEW_BYTES: u64 = 20 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -406,6 +408,127 @@ impl SshManager {
             )
         })?;
         Ok(RemoteDirectory { path, entries })
+    }
+
+    pub async fn read_document(
+        &self,
+        connection_id: &str,
+        remote_path: &str,
+    ) -> AppResult<Vec<u8>> {
+        let extension = remote_path
+            .rsplit('/')
+            .next()
+            .and_then(|name| name.rsplit_once('.'))
+            .map(|(_, extension)| extension.to_ascii_lowercase());
+        if !matches!(extension.as_deref(), Some("doc" | "docx")) {
+            return Err(AppError::validation(
+                "Only .doc and .docx files can be previewed",
+            ));
+        }
+
+        let live = self.live(connection_id)?.ok_or_else(|| {
+            AppError::new(ErrorCode::SshDisconnected, "SSH session is not connected")
+        })?;
+        let channel = live.handle.channel_open_session().await.map_err(|e| {
+            AppError::new(
+                ErrorCode::SshChannel,
+                format!("Cannot open SFTP channel: {e}"),
+            )
+        })?;
+        channel.request_subsystem(true, "sftp").await.map_err(|e| {
+            AppError::new(
+                ErrorCode::SshChannel,
+                format!("Cannot start SFTP subsystem: {e}"),
+            )
+        })?;
+        let sftp = SftpSession::new(channel.into_stream()).await.map_err(|e| {
+            AppError::new(
+                ErrorCode::SshChannel,
+                format!("Cannot initialize SFTP: {e}"),
+            )
+        })?;
+        let mut remote = sftp.open(remote_path).await.map_err(|e| {
+            AppError::new(
+                ErrorCode::SshChannel,
+                format!("Cannot open remote document: {e}"),
+            )
+        })?;
+        let metadata = remote.metadata().await.map_err(|e| {
+            AppError::new(
+                ErrorCode::SshChannel,
+                format!("Cannot read remote document metadata: {e}"),
+            )
+        })?;
+        if metadata
+            .size
+            .is_some_and(|size| size > MAX_DOCUMENT_PREVIEW_BYTES)
+        {
+            remote.close().await.map_err(|e| {
+                AppError::new(
+                    ErrorCode::SshChannel,
+                    format!("Cannot close remote document: {e}"),
+                )
+            })?;
+            sftp.close().await.map_err(|e| {
+                AppError::new(
+                    ErrorCode::SshChannel,
+                    format!("Cannot close SFTP session: {e}"),
+                )
+            })?;
+            return Err(AppError::validation(
+                "Document is larger than the 20 MiB preview limit",
+            ));
+        }
+
+        let capacity = metadata
+            .size
+            .map(|size| size as usize)
+            .unwrap_or_default()
+            .min(MAX_DOCUMENT_PREVIEW_BYTES as usize);
+        let mut bytes = Vec::with_capacity(capacity);
+        let mut chunk = [0; 16 * 1024];
+        loop {
+            let count = remote.read(&mut chunk).await.map_err(|e| {
+                AppError::new(
+                    ErrorCode::SshChannel,
+                    format!("Cannot read remote document: {e}"),
+                )
+            })?;
+            if count == 0 {
+                break;
+            }
+            if bytes.len() + count > MAX_DOCUMENT_PREVIEW_BYTES as usize {
+                remote.close().await.map_err(|e| {
+                    AppError::new(
+                        ErrorCode::SshChannel,
+                        format!("Cannot close remote document: {e}"),
+                    )
+                })?;
+                sftp.close().await.map_err(|e| {
+                    AppError::new(
+                        ErrorCode::SshChannel,
+                        format!("Cannot close SFTP session: {e}"),
+                    )
+                })?;
+                return Err(AppError::validation(
+                    "Document is larger than the 20 MiB preview limit",
+                ));
+            }
+            bytes.extend_from_slice(&chunk[..count]);
+        }
+        remote.close().await.map_err(|e| {
+            AppError::new(
+                ErrorCode::SshChannel,
+                format!("Cannot close remote document: {e}"),
+            )
+        })?;
+        sftp.close().await.map_err(|e| {
+            AppError::new(
+                ErrorCode::SshChannel,
+                format!("Cannot close SFTP session: {e}"),
+            )
+        })?;
+        Ok(bytes)
     }
 
     /// Download a remote file over SFTP using an already-live SSH connection.

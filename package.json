@@ -30,6 +30,7 @@
     "@xterm/xterm": "^6.0.0",
     "lucide-vue-next": "^1.0.0",
     "pinia": "^4.1.0",
+    "reamkit": "^1.35.0",
     "vue": "^3.5.13"
   },
   "devDependencies": {
@@ -48,5 +49,8 @@
     "vitest": "^5.1.0",
     "vue-tsc": "^3.3.5"
   },
-  "description": "DevNest \u2013 All-in-one Desktop Workspace for Developers"
+  "description": "DevNest \u2013 All-in-one Desktop Workspace for Developers",
+  "overrides": {
+    "fast-xml-parser": "5.12.0"
+  }
 }

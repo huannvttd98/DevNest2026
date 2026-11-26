@@ -1,6 +1,6 @@
-import { Channel } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { call } from "@/lib/ipc";
+import { call, toAppError } from "@/lib/ipc";
 import type { CredentialOverrides, HostKeyInfo } from "@/modules/connections/types";
 
 export type ConnectionStatus = "connecting" | "connected" | "disconnected" | "error";
@@ -84,6 +84,22 @@ export const sshApi = {
     call<RemoteDirectory>("ssh_list_dir", { connectionId, remotePath }),
   download: (connectionId: string, remotePath: string, localDirectory: string, fileName: string, overwrite = false) =>
     call<string>("ssh_download", { connectionId, remotePath, localDirectory, fileName, overwrite }),
+  readRemoteDocument: async (connectionId: string, remotePath: string): Promise<Uint8Array> => {
+    try {
+      const response: unknown = await invoke("ssh_read_document", { connectionId, remotePath });
+      if (response instanceof Uint8Array) return response;
+      if (response instanceof ArrayBuffer) return new Uint8Array(response);
+      if (
+        Array.isArray(response) &&
+        response.every((value) => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 255)
+      ) {
+        return Uint8Array.from(response);
+      }
+      throw new Error("The document preview returned an invalid binary response.");
+    } catch (error) {
+      throw toAppError(error);
+    }
+  },
 
   onStatus: (cb: (e: StatusEvent) => void): Promise<UnlistenFn> =>
     listen<StatusEvent>("ssh://status", (e) => cb(e.payload)),

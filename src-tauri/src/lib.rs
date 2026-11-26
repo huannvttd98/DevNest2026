@@ -73,6 +73,7 @@ pub fn run() {
             commands::ssh::terminal_close,
             commands::ssh::ssh_list_dir,
             commands::ssh::ssh_download,
+            commands::ssh::ssh_read_document,
         ])
         .build(tauri::generate_context!())
         .expect("error while building DevNest");

@@ -240,3 +240,18 @@ pub async fn ssh_download(
         )
         .await
 }
+
+#[tauri::command]
+pub async fn ssh_read_document(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    connection_id: String,
+    remote_path: String,
+) -> AppResult<tauri::ipc::Response> {
+    super::require_sftp_window(&window)?;
+    let bytes = state
+        .ssh
+        .read_document(&connection_id, &remote_path)
+        .await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
