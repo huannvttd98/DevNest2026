@@ -45,6 +45,15 @@ describe("tones", () => {
     expect(cellTone("Laravel")).toBeNull();
     expect(rowTone(["x", "ĐÃ CHẶN", "THỰC THI ĐƯỢC (200)"])).toBe("danger");
   });
+
+  it("classifies fix wording", () => {
+    expect(cellTone("ĐÃ ÁP DỤNG (configtest OK, đã reload)")).toBe("ok");
+    expect(cellTone("ĐÃ CHẶN (kiểm tra các file PHP khác)")).toBe("ok");
+    expect(cellTone("CẦN XEM: các file PHP khác sẽ bị chặn")).toBe("warn");
+    expect(cellTone("XEM TRƯỚC – chưa thay đổi gì")).toBe("warn");
+    expect(cellTone("ĐÃ BỎ CHẶN")).toBe("warn");
+    expect(cellTone("LỖI: configtest thất bại, đã hoàn tác")).toBe("danger");
+  });
 });
 
 describe("toTsv", () => {

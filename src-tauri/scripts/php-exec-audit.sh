@@ -4,7 +4,8 @@
 # Kiểm tra từng vhost Nginx / Apache trên server: đã cấu hình chỉ cho phép thực thi
 # index.php hay chưa (mọi file .php khác phải bị chặn).
 #
-# Cách dùng – trong DevNest: sidebar Scripts → PHP execution audit → Run.
+# Cách dùng – trong DevNest: sidebar Scripts → "PHP execution – check" → Run.
+# Sửa lỗi (Apache): script "PHP execution – fix (Apache)".
 # Hoặc dán nguyên khối sau vào terminal SSH (root hoặc user có sudo):
 #
 #   sudo bash -s <<'DEVNEST'
@@ -148,8 +149,12 @@ DENY_AWK='
   }
   END { print d + 0 }
 '
-AC=$(command -v apache2ctl || command -v apachectl || command -v httpd || true)
-if [ -n "$AC" ] && "$AC" -S > "$TMPD/apache" 2>/dev/null; then
+# apachectl của RHEL 8/9 không nhận -S, nên thử lần lượt và dùng lệnh đầu tiên chạy được.
+AC=""
+for c in apache2ctl httpd apachectl; do
+  if command -v "$c" >/dev/null 2>&1 && "$c" -S > "$TMPD/apache" 2>/dev/null; then AC=$c; break; fi
+done
+if [ -n "$AC" ]; then
   # mọi file cấu hình đang được nạp
   "$AC" -t -D DUMP_INCLUDES 2>/dev/null | grep -oE '/[^ ]+' | sort -u > "$TMPD/conffiles"
   [ -s "$TMPD/conffiles" ] || find /etc/apache2 /etc/httpd -name '*.conf' 2>/dev/null > "$TMPD/conffiles"

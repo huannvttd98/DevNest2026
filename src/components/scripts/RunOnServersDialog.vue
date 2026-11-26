@@ -362,8 +362,7 @@ function summary(r: Result) {
             v-if="enabled.length"
             class="flex items-center gap-1.5 rounded-md bg-warn-soft px-2.5 py-1.5 text-xs text-warn"
           >
-            <ShieldAlert :size="13" class="shrink-0" /> The selected options write temporary files on every selected
-            server.
+            <ShieldAlert :size="13" class="shrink-0" /> The selected options change files on every selected server.
           </p>
         </div>
       </div>

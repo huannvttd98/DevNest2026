@@ -40,32 +40,68 @@ pub struct Script {
     pub content: &'static str,
 }
 
-pub static SCRIPTS: &[Script] = &[Script {
-    id: "php-exec-audit",
-    name: "PHP execution audit",
-    description: "Checks every Nginx / Apache vhost: only index.php may be executed \
-                  (Laravel public/, CakePHP webroot/). Read-only by default.",
-    file_name: "php-exec-audit.sh",
-    language: "bash",
-    needs_root: true,
-    options: &[ScriptOption {
-        id: "live",
-        label: "Live test",
-        description: "Create a temporary devnest-<random>.php in each document root, request it \
+pub static SCRIPTS: &[Script] = &[
+    Script {
+        id: "php-exec-audit",
+        name: "PHP execution – check",
+        description: "Checks every Nginx / Apache vhost: is only index.php executable \
+                  (Laravel public/, CakePHP webroot/)? Read-only by default.",
+        file_name: "php-exec-audit.sh",
+        language: "bash",
+        needs_root: true,
+        options: &[ScriptOption {
+            id: "live",
+            label: "Live test",
+            description: "Create a temporary devnest-<random>.php in each document root, request it \
                       via 127.0.0.1, then delete it immediately.",
-        arg: "1",
-    }],
-    columns: &[
-        "Hostname",
-        "Web",
-        "Host",
-        "Root",
-        "Framework",
-        "Config",
-        "Live test",
-    ],
-    content: include_str!("../scripts/php-exec-audit.sh"),
-}];
+            arg: "1",
+        }],
+        columns: &[
+            "Hostname",
+            "Web",
+            "Host",
+            "Root",
+            "Framework",
+            "Config",
+            "Live test",
+        ],
+        content: include_str!("../scripts/php-exec-audit.sh"),
+    },
+    Script {
+        id: "php-exec-fix",
+        name: "PHP execution – fix (Apache)",
+        description: "Adds one server-wide Apache rule: only index.php in public/ or webroot/ \
+                  may be executed. Preview by default; Apply / Rollback run configtest \
+                  (reverted automatically on failure) and reload Apache.",
+        file_name: "php-exec-fix.sh",
+        language: "bash",
+        needs_root: true,
+        options: &[
+            ScriptOption {
+                id: "apply",
+                label: "Apply",
+                description: "Write the rule, run configtest (reverted automatically if it fails) \
+                          and reload Apache.",
+                arg: "apply",
+            },
+            ScriptOption {
+                id: "rollback",
+                label: "Rollback",
+                description: "Remove the rule added by DevNest, run configtest and reload Apache.",
+                arg: "rollback",
+            },
+        ],
+        columns: &[
+            "Hostname",
+            "Web",
+            "Document root / config",
+            "Covered",
+            "Other PHP files",
+            "Result",
+        ],
+        content: include_str!("../scripts/php-exec-fix.sh"),
+    },
+];
 
 pub fn find(id: &str) -> AppResult<&'static Script> {
     SCRIPTS

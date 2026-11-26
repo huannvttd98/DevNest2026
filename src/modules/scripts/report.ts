@@ -40,12 +40,16 @@ function failureReason(out: ExecOutput): string {
 
 export type Tone = "danger" | "warn" | "ok";
 
-/** Colour hint for a result cell (PHP execution audit wording). */
+/** Colour hint for a result cell (wording of the PHP execution check / fix scripts). */
 export function cellTone(value: string): Tone | null {
   const v = value.toUpperCase();
-  if (/CHƯA CHẶN|THỰC THI ĐƯỢC|LỘ SOURCE/.test(v)) return "danger";
-  if (/ĐÃ CHẶN|BỊ CHẶN/.test(v)) return "ok";
-  if (/KHÔNG RÕ|REDIRECT|KHÔNG KẾT NỐI|KHÔNG GHI/.test(v)) return "warn";
+  if (/CHƯA CHẶN|THỰC THI ĐƯỢC|LỘ SOURCE|LỖI/.test(v)) return "danger";
+  // Checked before "ok": e.g. "CẦN XEM: … sẽ bị chặn" must not read as success.
+  if (
+    /KHÔNG RÕ|REDIRECT|KHÔNG KẾT NỐI|KHÔNG GHI|CẦN XEM|XEM TRƯỚC|SẼ CHẶN|KHÔNG ÁP DỤNG|BỎ QUA|CHƯA CHẮC|BỎ CHẶN/.test(v)
+  )
+    return "warn";
+  if (/ĐÃ CHẶN|BỊ CHẶN|ĐÃ ÁP DỤNG|ĐÃ GỠ/.test(v)) return "ok";
   return null;
 }
 
