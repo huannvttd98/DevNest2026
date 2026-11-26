@@ -4,7 +4,7 @@ use tauri::State;
 
 use crate::database::connections as repo;
 use crate::database::scripts::{self as user_scripts, SaveScriptInput};
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, ErrorCode};
 use crate::scripts::{self, ScriptInfo};
 use crate::services::connections::{self as service, CredentialOverrides};
 use crate::ssh::manager::ExecOutput;
@@ -126,8 +126,15 @@ pub async fn script_exec(
     sudo: bool,
     overrides: Option<CredentialOverrides>,
     save_overrides: Option<bool>,
+    run_id: Option<String>,
 ) -> AppResult<ExecOutput> {
     require_main_window(&window)?;
+    // Registered first so "Stop" also interrupts connecting.
+    let run = run_id
+        .as_deref()
+        .map(|id| state.ssh.register_exec(id))
+        .transpose()?;
+    let cancel = run.as_ref().map(|r| r.cancel_signal());
     let script = scripts::resolve(
         &*state.db.conn()?,
         &script_id,
@@ -140,12 +147,18 @@ pub async fn script_exec(
     let known = service::known_hosts_for(&state.db, &rec)?;
     let vault = state.vault()?;
 
-    let (live, fresh) = state
+    let connect = state
         .ssh
         .ensure_connected(&connection_id, &target, known, || {
             service::credentials_for(&state.db, vault, &rec, &overrides)
-        })
-        .await?;
+        });
+    let (live, fresh) = match cancel {
+        Some(c) => tokio::select! {
+            r = connect => r?,
+            _ = c.notified() => return Err(AppError::new(ErrorCode::Cancelled, "Stopped")),
+        },
+        None => connect.await?,
+    };
     if fresh {
         let _ = repo::touch_connected(&*state.db.conn()?, &connection_id);
         if save_overrides.unwrap_or(false) {
@@ -160,6 +173,7 @@ pub async fn script_exec(
             &scripts::exec_command(&script.args, sudo),
             script.content.as_bytes(),
             EXEC_TIMEOUT,
+            cancel,
         )
         .await;
     drop(live);
@@ -174,4 +188,10 @@ pub async fn script_exec(
         "script executed"
     );
     Ok(output)
+}
+
+/// Stop a running `script_exec` started with this `run_id` (no-op if it already ended).
+#[tauri::command]
+pub async fn script_exec_cancel(state: State<'_, AppState>, run_id: String) -> AppResult<bool> {
+    state.ssh.cancel_exec(&run_id)
 }

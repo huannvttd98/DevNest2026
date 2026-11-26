@@ -63,6 +63,7 @@ export const scriptsApi = {
     p: RunParams,
     overrides?: CredentialOverrides,
     saveOverrides?: boolean,
+    runId?: string,
   ) =>
     call<ExecOutput>("script_exec", {
       connectionId,
@@ -72,5 +73,8 @@ export const scriptsApi = {
       sudo: p.sudo,
       overrides,
       saveOverrides,
+      runId,
     }),
+  /** Stop a running `exec` (terminates the remote script). */
+  cancelExec: (runId: string) => call<boolean>("script_exec_cancel", { runId }),
 };

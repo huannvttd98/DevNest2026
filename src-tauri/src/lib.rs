@@ -81,6 +81,7 @@ pub fn run() {
             commands::scripts::script_delete,
             commands::scripts::script_run,
             commands::scripts::script_exec,
+            commands::scripts::script_exec_cancel,
         ])
         .build(tauri::generate_context!())
         .expect("error while building DevNest");

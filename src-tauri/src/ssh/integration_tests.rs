@@ -447,12 +447,35 @@ async fn exec_scripts_and_private_upload() {
             &crate::scripts::exec_command(&["a b"], false),
             b"echo \"out:$DEVNEST_OUTPUT:$1\"; echo err >&2; exit 3\n",
             Duration::from_secs(30),
+            None,
         )
         .await
         .expect("exec");
     assert_eq!(out.stdout, "out:rows:a b\n");
     assert_eq!(out.stderr, "err\n");
     assert_eq!(out.exit_code, Some(3));
+
+    // A command that never ends is cut off by the timeout and by "Stop".
+    let err = manager
+        .exec(&live, "sleep 60", b"", Duration::from_secs(1), None)
+        .await
+        .expect_err("timeout");
+    assert_eq!(err.code, crate::error::ErrorCode::SshTimeout);
+    let run = manager.register_exec("run-1").unwrap();
+    assert!(manager.cancel_exec("run-1").unwrap());
+    let err = manager
+        .exec(
+            &live,
+            "sleep 60",
+            b"",
+            Duration::from_secs(30),
+            Some(run.cancel_signal()),
+        )
+        .await
+        .expect_err("cancelled");
+    assert_eq!(err.code, crate::error::ErrorCode::Cancelled);
+    drop(run);
+    assert!(!manager.cancel_exec("run-1").unwrap());
 
     // The built-in audit runs to completion even without a web server / root.
     let audit = crate::scripts::find("php-exec-audit").unwrap();
@@ -462,6 +485,7 @@ async fn exec_scripts_and_private_upload() {
             &crate::scripts::exec_command::<&str>(&[], false),
             crate::scripts::normalized_content(audit).as_bytes(),
             Duration::from_secs(60),
+            None,
         )
         .await
         .expect("audit exec");
@@ -484,6 +508,7 @@ async fn exec_scripts_and_private_upload() {
             &format!("stat -c %a {path} && rm -f {path}"),
             b"",
             Duration::from_secs(30),
+            None,
         )
         .await
         .unwrap();

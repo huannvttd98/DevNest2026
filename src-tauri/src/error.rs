@@ -34,6 +34,8 @@ pub enum ErrorCode {
     HostKeyChanged,
     SshDisconnected,
     SshChannel,
+    /// The user stopped the operation.
+    Cancelled,
 }
 
 #[derive(Debug, Clone, Serialize)]

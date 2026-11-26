@@ -18,7 +18,7 @@ import { scriptsApi, type Script } from "@/modules/scripts/api";
 import { parseOutput, rowTone, cellTone, toTsv, type ServerReport, type Tone } from "@/modules/scripts/report";
 import { CancelledError, runWithPrompts } from "@/modules/ssh/prompts";
 import { splitArgs } from "@/modules/scripts/args";
-import { errorMessage, toAppError } from "@/lib/ipc";
+import { errorMessage, toAppError, type AppError } from "@/lib/ipc";
 import { useConnectionsStore } from "@/stores/connections";
 import { useToastStore } from "@/stores/toasts";
 import type { Connection } from "@/modules/connections/types";
@@ -47,6 +47,8 @@ interface Result {
   report?: ServerReport;
   error?: string;
   stderr?: string;
+  /** Backend run id of the exec in flight (for Stop). */
+  runId?: string;
 }
 
 const phase = ref<Phase>("select");
@@ -102,14 +104,35 @@ function useSudo(c: Connection) {
   return sudo.value && c.username !== "root";
 }
 
-function exec(c: Connection, overrides?: { password?: string; passphrase?: string }, save?: boolean) {
-  return scriptsApi.exec(
+/** Same shape as the backend's error, so it passes through `runWithPrompts` unchanged. */
+const STOPPED: AppError = { code: "CANCELLED", message: "Stopped" };
+/** Settles (rejects) when the user clicks Stop, so no run waits on a stuck server. */
+let stopped: Promise<never> = new Promise(() => {});
+let signalStop = () => {};
+
+function exec(r: Result, overrides?: { password?: string; passphrase?: string }, save?: boolean) {
+  const c = r.connection;
+  const runId = crypto.randomUUID();
+  r.runId = runId;
+  const call = scriptsApi.exec(
     c.id,
     props.script.id,
     { options: enabled.value, args: runArgs, sudo: useSudo(c) },
     overrides,
     save,
+    runId,
   );
+  return Promise.race([call, stopped]).finally(() => {
+    if (r.runId === runId) r.runId = undefined;
+  });
+}
+
+function stop() {
+  stopping.value = true;
+  signalStop();
+  for (const r of results.values()) {
+    if (r.runId) void scriptsApi.cancelExec(r.runId).catch(() => {});
+  }
 }
 
 function finish(r: Result, out: Awaited<ReturnType<typeof exec>>) {
@@ -120,7 +143,10 @@ function finish(r: Result, out: Awaited<ReturnType<typeof exec>>) {
 }
 
 function fail(r: Result, e: unknown) {
-  if (e instanceof CancelledError) {
+  if (toAppError(e).code === "CANCELLED") {
+    r.status = "skipped";
+    r.error = "Stopped";
+  } else if (e instanceof CancelledError) {
     r.status = "skipped";
     r.error = "Cancelled";
   } else {
@@ -130,11 +156,13 @@ function fail(r: Result, e: unknown) {
 }
 
 let prompts: Promise<void> = Promise.resolve();
+/** Bumped on every start, so a previous (stopped) run never touches the new one. */
+let generation = 0;
 
 async function runOne(r: Result) {
   r.status = "running";
   try {
-    finish(r, await exec(r.connection));
+    finish(r, await exec(r));
     return;
   } catch (e) {
     if (!PROMPT_CODES.has(toAppError(e).code)) return fail(r, e);
@@ -152,7 +180,7 @@ async function runOne(r: Result) {
     try {
       const out = await runWithPrompts(
         { connectionName: c.name, username: c.username, host: c.host, allowSave: true },
-        (overrides, save) => exec(c, overrides, save),
+        (overrides, save) => exec(r, overrides, save),
       );
       finish(r, out);
     } catch (e) {
@@ -172,10 +200,16 @@ async function start() {
     return;
   }
   if (!targets.length) return;
+  const gen = ++generation;
+  prompts = Promise.resolve();
   results.clear();
   order.value = targets.map((c) => c.id);
   for (const c of targets) results.set(c.id, { connection: c, status: "queued" });
   stopping.value = false;
+  stopped = new Promise<never>((_, reject) => {
+    signalStop = () => reject(STOPPED);
+  });
+  stopped.catch(() => {}); // only observed through Promise.race
   expanded.value = null;
   phase.value = "running";
 
@@ -192,6 +226,7 @@ async function start() {
       }
     }),
   );
+  if (gen !== generation) return;
   phase.value = "done";
   toasts.success("Run finished", `${count("ok")} ok · ${count("failed")} failed · ${count("skipped")} skipped`);
 }
@@ -481,7 +516,7 @@ function summary(r: Result) {
         </button>
       </template>
       <template v-else>
-        <button v-if="phase === 'running'" class="btn" :disabled="stopping" @click="stopping = true">
+        <button v-if="phase === 'running'" class="btn" :disabled="stopping" @click="stop">
           <Square :size="13" /> {{ stopping ? "Stopping…" : "Stop" }}
         </button>
         <button class="btn mr-auto" :disabled="phase === 'running'" @click="phase = 'select'">Back</button>

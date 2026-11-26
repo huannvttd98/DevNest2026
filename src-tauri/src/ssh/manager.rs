@@ -139,6 +139,33 @@ struct State {
     connections: HashMap<String, Arc<LiveConnection>>,
     terminals: HashMap<String, Arc<Terminal>>,
     connect_locks: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
+    /// Cancel signals of running `exec` calls, by caller-chosen run id.
+    exec_runs: HashMap<String, Arc<tokio::sync::Notify>>,
+}
+
+/// Registration of a cancellable `exec` run; unregisters itself when dropped.
+pub struct ExecRun {
+    manager: SshManager,
+    id: String,
+    cancel: Arc<tokio::sync::Notify>,
+}
+
+impl ExecRun {
+    pub fn cancel_signal(&self) -> &tokio::sync::Notify {
+        &self.cancel
+    }
+}
+
+impl Drop for ExecRun {
+    fn drop(&mut self) {
+        if let Ok(mut s) = self.manager.shared.state.lock()
+            && s.exec_runs
+                .get(&self.id)
+                .is_some_and(|c| Arc::ptr_eq(c, &self.cancel))
+        {
+            s.exec_runs.remove(&self.id);
+        }
+    }
 }
 
 struct Shared {
@@ -355,32 +382,52 @@ impl SshManager {
         command: &str,
         stdin: &[u8],
         timeout: std::time::Duration,
+        cancel: Option<&tokio::sync::Notify>,
     ) -> AppResult<ExecOutput> {
         let channel_err = |what: &str, e: russh::Error| {
             AppError::new(ErrorCode::SshChannel, format!("{what}: {e}"))
         };
-        let mut channel = connection
-            .0
-            .handle
-            .channel_open_session()
-            .await
-            .map_err(|e| channel_err("Cannot open session", e))?;
-        channel
-            .exec(true, command)
-            .await
-            .map_err(|e| channel_err("Exec request failed", e))?;
-        channel
-            .data(stdin)
-            .await
-            .map_err(|e| channel_err("Cannot send script", e))?;
-        channel
-            .eof()
-            .await
-            .map_err(|e| channel_err("Cannot send script", e))?;
+        let cancelled = async {
+            match cancel {
+                Some(n) => n.notified().await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::pin!(cancelled);
+        let deadline = tokio::time::Instant::now() + timeout;
+        let timed_out = || {
+            AppError::new(
+                ErrorCode::SshTimeout,
+                format!("Script did not finish within {} s", timeout.as_secs()),
+            )
+        };
 
-        let mut out = ExecOutput::default();
-        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-        let collect = async {
+        let mut channel = tokio::select! {
+            r = tokio::time::timeout_at(deadline, connection.0.handle.channel_open_session()) => match r {
+                Ok(r) => r.map_err(|e| channel_err("Cannot open session", e))?,
+                Err(_) => return Err(timed_out()),
+            },
+            _ = &mut cancelled => return Err(AppError::new(ErrorCode::Cancelled, "Stopped")),
+        };
+
+        // Everything after the channel exists is bounded by the deadline and the cancel
+        // signal, so a stuck remote command (or a stalled channel) can never hang the run.
+        let run = async {
+            channel
+                .exec(true, command)
+                .await
+                .map_err(|e| channel_err("Exec request failed", e))?;
+            channel
+                .data(stdin)
+                .await
+                .map_err(|e| channel_err("Cannot send script", e))?;
+            channel
+                .eof()
+                .await
+                .map_err(|e| channel_err("Cannot send script", e))?;
+
+            let mut out = ExecOutput::default();
+            let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
             while let Some(msg) = channel.wait().await {
                 match msg {
                     russh::ChannelMsg::Data { data } => {
@@ -399,18 +446,49 @@ impl SshManager {
                     _ => {}
                 }
             }
+            out.stdout = String::from_utf8_lossy(&stdout).into_owned();
+            out.stderr = String::from_utf8_lossy(&stderr).into_owned();
+            Ok::<_, AppError>(out)
         };
-        let finished = tokio::time::timeout(timeout, collect).await.is_ok();
-        if !finished {
+
+        let err = tokio::select! {
+            r = tokio::time::timeout_at(deadline, run) => match r {
+                Ok(result) => return result,
+                Err(_) => timed_out(),
+            },
+            _ = &mut cancelled => AppError::new(ErrorCode::Cancelled, "Stopped"),
+        };
+        // Ask sshd to terminate the remote process group, then drop the channel. Both
+        // are best effort and bounded: the connection itself may be what is stuck.
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            let _ = channel.signal(russh::Sig::TERM).await;
             let _ = channel.close().await;
-            return Err(AppError::new(
-                ErrorCode::SshTimeout,
-                format!("Script did not finish within {} s", timeout.as_secs()),
-            ));
+        })
+        .await;
+        Err(err)
+    }
+
+    /// Register a cancellable `exec` run under a caller-chosen id.
+    pub fn register_exec(&self, run_id: &str) -> AppResult<ExecRun> {
+        let cancel = Arc::new(tokio::sync::Notify::new());
+        self.state()?
+            .exec_runs
+            .insert(run_id.to_string(), cancel.clone());
+        Ok(ExecRun {
+            manager: self.clone(),
+            id: run_id.to_string(),
+            cancel,
+        })
+    }
+
+    /// Stop a running `exec`; returns `false` when no such run is active.
+    pub fn cancel_exec(&self, run_id: &str) -> AppResult<bool> {
+        let cancel = self.state()?.exec_runs.get(run_id).cloned();
+        if let Some(c) = &cancel {
+            // `notify_one` keeps a permit, so a cancel that races ahead of the wait still counts.
+            c.notify_one();
         }
-        out.stdout = String::from_utf8_lossy(&stdout).into_owned();
-        out.stderr = String::from_utf8_lossy(&stderr).into_owned();
-        Ok(out)
+        Ok(cancel.is_some())
     }
 
     /// Disconnect when no terminal uses the connection any more (e.g. after a

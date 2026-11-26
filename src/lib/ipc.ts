@@ -18,7 +18,8 @@ export type ErrorCode =
   | "HOST_KEY_UNKNOWN"
   | "HOST_KEY_CHANGED"
   | "SSH_DISCONNECTED"
-  | "SSH_CHANNEL";
+  | "SSH_CHANNEL"
+  | "CANCELLED";
 
 export interface AppError {
   code: ErrorCode;
