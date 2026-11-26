@@ -48,10 +48,14 @@ case "$MODE" in preview|apply|rollback) ;; *)
   note "Đối số không hợp lệ: \"$MODE\" (dùng: apply | rollback, hoặc để trống để xem trước)"; exit 2 ;;
 esac
 
+# Lệnh có thể treo (Apache, systemctl, quét thư mục lớn) đều có giới hạn thời gian.
+# Dùng KILL vì lúc Apply/Rollback script bỏ qua TERM (lệnh con cũng thừa hưởng).
+if command -v timeout >/dev/null 2>&1; then tmo() { timeout -s KILL "$@"; }; else tmo() { shift; "$@"; }; fi
+
 # apachectl của RHEL 8/9 không nhận -S, nên thử lần lượt và dùng lệnh đầu tiên chạy được.
 AC=""
 for c in apache2ctl httpd apachectl; do
-  if command -v "$c" >/dev/null 2>&1 && "$c" -S > "$TMPD/vhosts" 2>/dev/null; then AC=$c; break; fi
+  if command -v "$c" >/dev/null 2>&1 && tmo 60 "$c" -S > "$TMPD/vhosts" 2>/dev/null; then AC=$c; break; fi
 done
 if [ -z "$AC" ]; then
   note "Không tìm thấy Apache đang chạy (hoặc thiếu quyền root)."
@@ -75,9 +79,9 @@ else
 fi
 
 reload() {
-  if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet apache2 2>/dev/null; then systemctl reload apache2
-  elif command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet httpd 2>/dev/null; then systemctl reload httpd
-  else "$AC" -k graceful
+  if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet apache2 2>/dev/null; then tmo 90 systemctl reload apache2
+  elif command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet httpd 2>/dev/null; then tmo 90 systemctl reload httpd
+  else tmo 90 "$AC" -k graceful
   fi
 }
 
@@ -89,14 +93,17 @@ grep -oE '\(/[^:()]+:[0-9]+\)' "$TMPD/vhosts" | sed -E 's/^\(//; s/:[0-9]+\)$//'
 covered() { printf '%s\n' "$1/devnest-probe.php" | grep -qP -- "$RULE_RE"; }
 
 others() { # các file PHP khác index.php trong root (sẽ bị chặn)
-  local n list
-  find "$1" -xdev -type f \( -iname '*.php' -o -iname '*.php[0-9]' -o -iname '*.phtml' -o -iname '*.phar' \) \
-    ! -path "$1/index.php" 2>/dev/null | head -n 500 > "$TMPD/others"
+  local n list partial=""
+  # Thư mục upload rất lớn có thể làm find chạy rất lâu: tối đa 20 giây mỗi root.
+  tmo 20 find "$1" -xdev \( -name node_modules -o -name .git \) -prune -o -type f \
+    \( -iname '*.php' -o -iname '*.php[0-9]' -o -iname '*.phtml' -o -iname '*.phar' \) \
+    ! -path "$1/index.php" -print 2>/dev/null | head -n 500 > "$TMPD/others"
+  case "${PIPESTATUS[0]}" in 124|137) partial=" (quét chưa hết)" ;; esac
   n=$(wc -l < "$TMPD/others" | tr -d ' ')
-  if [ "$n" = 0 ]; then echo "0"; return; fi
+  if [ "$n" = 0 ]; then echo "0$partial"; return; fi
   list=$(head -n 3 "$TMPD/others" | sed "s#^$1/##; s/|/ /g" | paste -sd, - | sed 's/,/, /g')
   [ "$n" -gt 3 ] && list="$list, …"
-  echo "$n: $list"
+  echo "$n$partial: $list"
 }
 
 ALREADY=0
@@ -133,7 +140,19 @@ case "$MODE" in
     else ON="SẼ CHẶN"; FINAL="XEM TRƯỚC – chưa thay đổi gì (chọn Apply để áp dụng)"; fi
     ;;
   apply)
-    if [ "$ALREADY" = 1 ]; then ON="ĐÃ CHẶN"; FINAL="ĐÃ ÁP DỤNG từ trước – không thay đổi"
+    # Ghi → bật → configtest → reload phải chạy trọn: không để Stop / mất kết nối cắt ngang.
+    trap '' HUP INT TERM PIPE
+    if [ "$ALREADY" = 1 ]; then
+      # File đã có nhưng lần trước có thể bị dừng giữa chừng (chưa bật / chưa reload):
+      # bật lại, configtest và reload để chắc chắn Apache đang dùng rule.
+      enable >/dev/null 2>&1
+      if ! tmo 60 "$AC" -t > "$TMPD/test" 2>&1; then
+        ON="CHƯA CHẮC"; FINAL="LỖI: configtest thất bại – $(errline "$TMPD/test")"; EXIT=1
+      elif ! reload > "$TMPD/reload" 2>&1; then
+        ON="CHƯA CHẮC"; FINAL="LỖI: reload thất bại – $(tail -n 2 "$TMPD/reload" | tr '\n|' '  ')"; EXIT=1
+      else
+        ON="ĐÃ CHẶN"; FINAL="ĐÃ ÁP DỤNG từ trước – configtest OK, đã reload lại"
+      fi
     else
       BACKUP=""
       if [ -f "$CONF" ]; then BACKUP="$TMPD/backup.conf"; cp -p "$CONF" "$BACKUP"; fi
@@ -141,7 +160,7 @@ case "$MODE" in
         ON="CHƯA CHẶN"; FINAL="LỖI: không ghi được $CONF"; EXIT=1
       else
         enable >/dev/null 2>&1
-        if ! "$AC" -t > "$TMPD/test" 2>&1; then
+        if ! tmo 60 "$AC" -t > "$TMPD/test" 2>&1; then
           if [ -n "$BACKUP" ]; then cp -p "$BACKUP" "$CONF"; else disable >/dev/null 2>&1; rm -f "$CONF"; fi
           ON="CHƯA CHẶN"; FINAL="LỖI: configtest thất bại, đã hoàn tác – $(errline "$TMPD/test")"; EXIT=1
         elif ! reload > "$TMPD/reload" 2>&1; then
@@ -153,12 +172,13 @@ case "$MODE" in
     fi
     ;;
   rollback)
+    trap '' HUP INT TERM PIPE
     if [ ! -f "$CONF" ]; then ON="-"; FINAL="KHÔNG CÓ rule DevNest – không cần gỡ"
     elif ! grep -q 'Tạo bởi DevNest' "$CONF"; then ON="-"; FINAL="LỖI: $CONF không do DevNest tạo, không tự xoá"; EXIT=1
     else
       disable >/dev/null 2>&1
       rm -f "$CONF"
-      if ! "$AC" -t > "$TMPD/test" 2>&1; then
+      if ! tmo 60 "$AC" -t > "$TMPD/test" 2>&1; then
         ON="CHƯA CHẮC"; FINAL="LỖI: configtest thất bại sau khi gỡ – $(errline "$TMPD/test")"; EXIT=1
       elif ! reload > "$TMPD/reload" 2>&1; then
         ON="CHƯA CHẮC"; FINAL="LỖI: reload thất bại – $(tail -n 2 "$TMPD/reload" | tr '\n|' '  ')"; EXIT=1

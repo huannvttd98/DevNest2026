@@ -20,7 +20,8 @@
 #   ĐÃ CHẶN       chỉ index.php được chuyển cho PHP, .php khác bị return 404/403/deny
 #   CHƯA CHẶN     có rule chuyển mọi *.php sang PHP-FPM / không có rule deny
 #   KHÔNG RÕ      cấu hình lạ, cần xem tay
-#   KHÔNG CÓ PHP  vhost này không xử lý PHP (static / proxy)
+#   KHÔNG CÓ PHP  vhost này không xử lý PHP (static / proxy), hoặc (Apache) document root
+#                 không có file .php nào, ví dụ bản build tĩnh dist/
 {
 set -u
 ACTIVE="${1:-0}"
@@ -61,6 +62,17 @@ probe() { # $1=host $2=root  -> kết quả test thật
       *)   echo "bị chặn ($c)" ;;
     esac
   fi
+}
+
+if command -v timeout >/dev/null 2>&1; then tmo() { timeout -s KILL "$@"; }; else tmo() { shift; "$@"; }; fi
+
+# Thư mục có file PHP nào không. Quét quá 20 giây thì coi như có (không kết luận được).
+has_php() {
+  local found st
+  found=$(tmo 20 find "$1" -xdev \( -name node_modules -o -name .git \) -prune -o -type f \
+    \( -iname '*.php' -o -iname '*.php[0-9]' -o -iname '*.phtml' -o -iname '*.phar' \) -print -quit 2>/dev/null)
+  st=$?
+  [ -n "$found" ] || [ "$st" = 124 ] || [ "$st" = 137 ]
 }
 
 emit() { # web name root status
@@ -152,7 +164,7 @@ DENY_AWK='
 # apachectl của RHEL 8/9 không nhận -S, nên thử lần lượt và dùng lệnh đầu tiên chạy được.
 AC=""
 for c in apache2ctl httpd apachectl; do
-  if command -v "$c" >/dev/null 2>&1 && "$c" -S > "$TMPD/apache" 2>/dev/null; then AC=$c; break; fi
+  if command -v "$c" >/dev/null 2>&1 && tmo 60 "$c" -S > "$TMPD/apache" 2>/dev/null; then AC=$c; break; fi
 done
 if [ -n "$AC" ]; then
   # mọi file cấu hình đang được nạp
@@ -216,7 +228,9 @@ if [ -n "$AC" ]; then
         fi
       done < "$TMPD/ifregex"
     fi
-    if [ "$(cat "$TMPD/deny")" = 1 ]; then st="ĐÃ CHẶN"; else st="CHƯA CHẶN"; fi
+    if [ "$(cat "$TMPD/deny")" = 1 ]; then st="ĐÃ CHẶN"
+    elif [ -d "$dr" ] && ! has_php "$dr"; then st="KHÔNG CÓ PHP"  # vd. bản build tĩnh dist/
+    else st="CHƯA CHẶN"; fi
     printf '%s|%s|%s\n' "$name" "$dr" "$st"
   done | sort -u | while IFS='|' read -r name dr st; do
     emit apache "${name:-_}" "$dr" "$st"
