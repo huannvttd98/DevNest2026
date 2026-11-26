@@ -24,6 +24,9 @@ Built with Tauri 2 · Vue 3 · TypeScript · Rust · Tailwind CSS · xterm.js ·
   Nginx/Apache vhost?) can be viewed in the app and run in a connected terminal. The script is uploaded
   over SFTP to a private `/tmp` file that is deleted as soon as it starts; optional `sudo`.
   Sources live in `src-tauri/scripts/` and are compiled into the app.
+  **Run on servers…** runs a script on many saved connections at once (4 in parallel, over an exec
+  channel; connects/disconnects as needed, asks for missing passwords one at a time, `sudo -n` for
+  non-root users) and merges the results into one table that can be copied to Excel / Sheets.
 - **Info panel** (toggle) — host, port, user, auth, status, host-key fingerprint.
 - Dark / light / system theme, loading / empty / error states.
 

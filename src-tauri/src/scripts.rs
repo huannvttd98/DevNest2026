@@ -27,6 +27,9 @@ pub struct Script {
     /// The script needs root to read the server configuration (UI suggests `sudo`).
     pub needs_root: bool,
     pub options: &'static [ScriptOption],
+    /// Columns of the `|`-separated rows the script prints when `DEVNEST_OUTPUT=rows`
+    /// (used to merge results of "Run on servers"). Empty: show raw output instead.
+    pub columns: &'static [&'static str],
     pub content: &'static str,
 }
 
@@ -45,6 +48,15 @@ pub static SCRIPTS: &[Script] = &[Script {
                       via 127.0.0.1, then delete it immediately.",
         arg: "1",
     }],
+    columns: &[
+        "Hostname",
+        "Web",
+        "Host",
+        "Root",
+        "Framework",
+        "Config",
+        "Live test",
+    ],
     content: include_str!("../scripts/php-exec-audit.sh"),
 }];
 
@@ -106,6 +118,21 @@ pub fn command_line(remote_path: &str, args: &[&str], sudo: bool) -> String {
     line
 }
 
+/// Remote command for a non-interactive run: the script is sent on stdin.
+/// `sudo -n` never prompts (fails fast when a password would be required).
+pub fn exec_command(args: &[&str], sudo: bool) -> String {
+    let mut cmd = String::new();
+    if sudo {
+        cmd.push_str("sudo -n ");
+    }
+    cmd.push_str("env DEVNEST_OUTPUT=rows bash -s --");
+    for arg in args {
+        cmd.push(' ');
+        cmd.push_str(&shell_quote(arg));
+    }
+    cmd
+}
+
 fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r#"'\''"#))
 }
@@ -140,6 +167,18 @@ mod tests {
         );
         assert!(command_line("/tmp/a.sh", &[], false).starts_with("\x15 bash -c "));
         assert_eq!(shell_quote("it's"), r#"'it'\''s'"#);
+    }
+
+    #[test]
+    fn builds_exec_command() {
+        assert_eq!(
+            exec_command(&["1"], true),
+            "sudo -n env DEVNEST_OUTPUT=rows bash -s -- '1'"
+        );
+        assert_eq!(
+            exec_command(&[], false),
+            "env DEVNEST_OUTPUT=rows bash -s --"
+        );
     }
 
     #[test]

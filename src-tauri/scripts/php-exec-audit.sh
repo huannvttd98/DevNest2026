@@ -88,8 +88,16 @@ if command -v nginx >/dev/null 2>&1 && nginx -T > "$TMPD/nginx" 2>/dev/null; the
     }
     /^# configuration file / { if (insrv) fin_srv(); depth = 0; inloc = 0; inhttp = 0; next }
     {
+      # Tách thành từng câu lệnh (sau mỗi "{", ";" và quanh "}") để xử lý cả
+      # cấu hình viết gọn trên một dòng, ví dụ: server { listen 80; root /x; }
       l = $0
       sub(/^[ \t]*#.*$/, "", l); sub(/[ \t]+#.*$/, "", l)
+      gsub(/\{/, "{\n", l); gsub(/;/, ";\n", l); gsub(/\}/, "\n}\n", l)
+      n = split(l, parts, "\n")
+      for (i = 1; i <= n; i++) if (parts[i] ~ /[^ \t]/) stmt(parts[i])
+    }
+    function stmt(l,   o, c) {
+      sub(/^[ \t]+/, "", l)
       o = gsub(/\{/, "{", l); c = gsub(/\}/, "}", l)
       if (depth == 0 && l ~ /^[ \t]*http[ \t]*\{/) inhttp = 1
       if (!insrv && depth == (inhttp ? 1 : 0) && l ~ /^[ \t]*server[ \t]*\{/) {
@@ -191,6 +199,12 @@ if [ -n "$AC" ] && "$AC" -S > "$TMPD/apache" 2>/dev/null; then
 fi
 
 # ---------------------------------------------------------------- Báo cáo
+# DevNest "Run on servers": chỉ in các dòng dữ liệu (phân cách bằng |) để gộp thành bảng.
+if [ "${DEVNEST_OUTPUT:-}" = rows ]; then
+  if [ -s "$OUT" ]; then cat "$OUT"
+  else echo "@note|Không tìm thấy Nginx/Apache đang chạy (hoặc thiếu quyền root)."; fi
+  exit 0
+fi
 echo
 echo "===== DevNest PHP exec audit – $HOST_ID – $(date '+%Y-%m-%d %H:%M') – test thật: $([ "$ACTIVE" = 1 ] && echo có || echo không)"
 if [ ! -s "$OUT" ]; then

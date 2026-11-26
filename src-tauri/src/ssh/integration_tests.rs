@@ -428,3 +428,71 @@ async fn sftp_browsing_download_and_overwrite() {
     assert_eq!(std::fs::read(&downloaded).unwrap(), content);
     manager.disconnect(connection_id).await.unwrap();
 }
+
+#[tokio::test]
+async fn exec_scripts_and_private_upload() {
+    let Some(env) = env() else { return };
+    let known = trusted(&env).await;
+    let manager = SshManager::new(Arc::new(|_| {}));
+    let connection_id = "exec-integration";
+    let (live, _) = manager
+        .ensure_connected(connection_id, &env.target, known, || Ok(password(&env)))
+        .await
+        .expect("SSH connection");
+
+    // Script on stdin, args, stderr and exit code.
+    let out = manager
+        .exec(
+            &live,
+            &crate::scripts::exec_command(&["a b"], false),
+            b"echo \"out:$DEVNEST_OUTPUT:$1\"; echo err >&2; exit 3\n",
+            Duration::from_secs(30),
+        )
+        .await
+        .expect("exec");
+    assert_eq!(out.stdout, "out:rows:a b\n");
+    assert_eq!(out.stderr, "err\n");
+    assert_eq!(out.exit_code, Some(3));
+
+    // The built-in audit runs to completion even without a web server / root.
+    let audit = crate::scripts::find("php-exec-audit").unwrap();
+    let out = manager
+        .exec(
+            &live,
+            &crate::scripts::exec_command(&[], false),
+            crate::scripts::normalized_content(audit).as_bytes(),
+            Duration::from_secs(60),
+        )
+        .await
+        .expect("audit exec");
+    assert_eq!(out.exit_code, Some(0), "stderr: {}", out.stderr);
+    assert!(
+        out.stdout.lines().all(|l| l.contains('|')),
+        "{}",
+        out.stdout
+    );
+
+    // Private upload: created 0600, never overwrites.
+    let path = crate::scripts::temp_path();
+    manager
+        .create_remote_file(connection_id, &path, b"echo hi\n", 0o600)
+        .await
+        .expect("upload");
+    let out = manager
+        .exec(
+            &live,
+            &format!("stat -c %a {path} && rm -f {path}"),
+            b"",
+            Duration::from_secs(30),
+        )
+        .await
+        .unwrap();
+    assert_eq!(out.stdout.trim(), "600");
+    manager
+        .create_remote_file(connection_id, "/etc/hostname", b"x", 0o600)
+        .await
+        .expect_err("existing files must not be replaced");
+
+    drop(live);
+    manager.disconnect(connection_id).await.unwrap();
+}

@@ -21,6 +21,25 @@ use crate::database::known_hosts::KnownHost;
 use crate::error::{AppError, AppResult, ErrorCode};
 
 const MAX_DOCUMENT_PREVIEW_BYTES: u64 = 20 * 1024 * 1024;
+const MAX_EXEC_OUTPUT_BYTES: usize = 1024 * 1024;
+
+/// Result of a non-interactive command (`SshManager::exec`).
+#[derive(Debug, Default, Serialize)]
+pub struct ExecOutput {
+    pub exit_code: Option<u32>,
+    pub signal: Option<String>,
+    pub stdout: String,
+    pub stderr: String,
+    /// Output exceeded the cap and was cut.
+    pub truncated: bool,
+}
+
+/// Append up to the cap; returns `true` when something was dropped.
+fn append_capped(buf: &mut Vec<u8>, data: &[u8]) -> bool {
+    let room = MAX_EXEC_OUTPUT_BYTES.saturating_sub(buf.len());
+    buf.extend_from_slice(&data[..data.len().min(room)]);
+    data.len() > room
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -326,6 +345,78 @@ impl SshManager {
 
     pub async fn resize(&self, terminal_id: &str, cols: u32, rows: u32) -> AppResult<()> {
         self.terminal(terminal_id)?.resize(cols, rows).await
+    }
+
+    /// Run `command` on a non-interactive exec channel, feeding `stdin` and collecting
+    /// output (each stream capped at `MAX_EXEC_OUTPUT_BYTES`).
+    pub async fn exec(
+        &self,
+        connection: &LiveConnectionHandle,
+        command: &str,
+        stdin: &[u8],
+        timeout: std::time::Duration,
+    ) -> AppResult<ExecOutput> {
+        let channel_err = |what: &str, e: russh::Error| {
+            AppError::new(ErrorCode::SshChannel, format!("{what}: {e}"))
+        };
+        let mut channel = connection
+            .0
+            .handle
+            .channel_open_session()
+            .await
+            .map_err(|e| channel_err("Cannot open session", e))?;
+        channel
+            .exec(true, command)
+            .await
+            .map_err(|e| channel_err("Exec request failed", e))?;
+        channel
+            .data(stdin)
+            .await
+            .map_err(|e| channel_err("Cannot send script", e))?;
+        channel
+            .eof()
+            .await
+            .map_err(|e| channel_err("Cannot send script", e))?;
+
+        let mut out = ExecOutput::default();
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let collect = async {
+            while let Some(msg) = channel.wait().await {
+                match msg {
+                    russh::ChannelMsg::Data { data } => {
+                        out.truncated |= append_capped(&mut stdout, &data);
+                    }
+                    russh::ChannelMsg::ExtendedData { data, .. } => {
+                        out.truncated |= append_capped(&mut stderr, &data);
+                    }
+                    russh::ChannelMsg::ExitStatus { exit_status } => {
+                        out.exit_code = Some(exit_status);
+                    }
+                    russh::ChannelMsg::ExitSignal { signal_name, .. } => {
+                        out.signal = Some(format!("{signal_name:?}"));
+                    }
+                    russh::ChannelMsg::Close => break,
+                    _ => {}
+                }
+            }
+        };
+        let finished = tokio::time::timeout(timeout, collect).await.is_ok();
+        if !finished {
+            let _ = channel.close().await;
+            return Err(AppError::new(
+                ErrorCode::SshTimeout,
+                format!("Script did not finish within {} s", timeout.as_secs()),
+            ));
+        }
+        out.stdout = String::from_utf8_lossy(&stdout).into_owned();
+        out.stderr = String::from_utf8_lossy(&stderr).into_owned();
+        Ok(out)
+    }
+
+    /// Disconnect when no terminal uses the connection any more (e.g. after a
+    /// background script run that had to connect first).
+    pub async fn release_if_idle(&self, connection_id: &str) {
+        self.release_if_unused(connection_id).await;
     }
 
     /// Saved connection that a terminal belongs to.

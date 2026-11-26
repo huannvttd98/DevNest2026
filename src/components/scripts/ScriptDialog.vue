@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { Copy, Play, ShieldAlert } from "lucide-vue-next";
+import { Copy, Play, Server, ShieldAlert } from "lucide-vue-next";
 import Modal from "@/components/common/Modal.vue";
 import { scriptsApi, type Script } from "@/modules/scripts/api";
 import { errorMessage } from "@/lib/ipc";
@@ -9,7 +9,7 @@ import { useConnectionsStore } from "@/stores/connections";
 import { useToastStore } from "@/stores/toasts";
 
 const props = defineProps<{ script: Script }>();
-const emit = defineEmits<{ close: [] }>();
+const emit = defineEmits<{ close: []; bulk: [] }>();
 
 const tabs = useTabsStore();
 const connections = useConnectionsStore();
@@ -136,6 +136,9 @@ async function run() {
     </div>
 
     <template #footer>
+      <button class="btn mr-auto" title="Run on several saved servers and merge the results" @click="emit('bulk')">
+        <Server :size="14" /> Run on servers…
+      </button>
       <button class="btn" @click="emit('close')">Close</button>
       <button class="btn btn-primary" :disabled="!target || busy" @click="run">
         <Play :size="14" /> {{ busy ? "Starting…" : "Run" }}

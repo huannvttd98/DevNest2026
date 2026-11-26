@@ -2,6 +2,7 @@
 import { onMounted, ref, shallowRef } from "vue";
 import { FileCode2, RefreshCw } from "lucide-vue-next";
 import ScriptDialog from "./ScriptDialog.vue";
+import RunOnServersDialog from "./RunOnServersDialog.vue";
 import { scriptsApi, type Script } from "@/modules/scripts/api";
 import { errorMessage } from "@/lib/ipc";
 
@@ -9,6 +10,12 @@ const scripts = ref<Script[]>([]);
 const loading = ref(false);
 const error = ref<string | null>(null);
 const open = shallowRef<Script | null>(null);
+const bulk = shallowRef<Script | null>(null);
+
+function openBulk(s: Script) {
+  open.value = null;
+  bulk.value = s;
+}
 
 async function load() {
   loading.value = true;
@@ -64,6 +71,7 @@ onMounted(load);
       </template>
     </div>
 
-    <ScriptDialog v-if="open" :script="open" @close="open = null" />
+    <ScriptDialog v-if="open" :script="open" @close="open = null" @bulk="openBulk(open)" />
+    <RunOnServersDialog v-if="bulk" :script="bulk" @close="bulk = null" />
   </div>
 </template>
