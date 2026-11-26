@@ -1,7 +1,7 @@
 use rusqlite_migration::{M, Migrations};
 
 /// Bump together with adding a migration below.
-pub const LATEST_VERSION: usize = 2;
+pub const LATEST_VERSION: usize = 3;
 
 const V1: &str = r#"
 CREATE TABLE connection_groups (
@@ -57,6 +57,20 @@ CREATE TABLE settings (
 /// v2: per-connection OpenSSH-style algorithm options (e.g. `HostKeyAlgorithms=+ssh-rsa`).
 const V2: &str = "ALTER TABLE connections ADD COLUMN ssh_options TEXT NOT NULL DEFAULT '';";
 
+/// v3: user-defined scripts (Scripts view / "Run on servers").
+const V3: &str = r#"
+CREATE TABLE scripts (
+    id             TEXT PRIMARY KEY NOT NULL,
+    name           TEXT NOT NULL,
+    description    TEXT NOT NULL DEFAULT '',
+    content        TEXT NOT NULL,
+    needs_root     INTEGER NOT NULL DEFAULT 0,
+    result_columns TEXT NOT NULL DEFAULT '',
+    created_at     TEXT NOT NULL,
+    updated_at     TEXT NOT NULL
+);
+"#;
+
 pub fn migrations() -> Migrations<'static> {
-    Migrations::new(vec![M::up(V1), M::up(V2)])
+    Migrations::new(vec![M::up(V1), M::up(V2), M::up(V3)])
 }

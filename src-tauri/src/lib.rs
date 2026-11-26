@@ -76,6 +76,9 @@ pub fn run() {
             commands::ssh::ssh_download,
             commands::ssh::ssh_read_document,
             commands::scripts::scripts_list,
+            commands::scripts::script_create,
+            commands::scripts::script_update,
+            commands::scripts::script_delete,
             commands::scripts::script_run,
             commands::scripts::script_exec,
         ])

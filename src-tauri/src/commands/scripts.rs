@@ -3,8 +3,9 @@ use std::time::Duration;
 use tauri::State;
 
 use crate::database::connections as repo;
+use crate::database::scripts::{self as user_scripts, SaveScriptInput};
 use crate::error::{AppError, AppResult};
-use crate::scripts::{self, Script};
+use crate::scripts::{self, ScriptInfo};
 use crate::services::connections::{self as service, CredentialOverrides};
 use crate::ssh::manager::ExecOutput;
 use crate::state::AppState;
@@ -17,31 +18,72 @@ fn require_main_window(window: &tauri::WebviewWindow) -> AppResult<()> {
         Ok(())
     } else {
         Err(AppError::validation(
-            "Scripts can only be run from the main window",
+            "Scripts can only be used from the main window",
         ))
     }
 }
 
-/// Built-in scripts, including their source for the read-only viewer.
+/// Built-in scripts followed by the user's scripts, including their source.
 #[tauri::command]
-pub fn scripts_list() -> Vec<&'static Script> {
-    scripts::SCRIPTS.iter().collect()
+pub async fn scripts_list(state: State<'_, AppState>) -> AppResult<Vec<ScriptInfo>> {
+    scripts::list_all(&*state.db.conn()?)
 }
 
-/// Upload a built-in script to the terminal's server (private temp file) and run it
-/// in that terminal's shell, so its output and any `sudo` prompt appear there.
 #[tauri::command]
+pub async fn script_create(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    input: SaveScriptInput,
+) -> AppResult<ScriptInfo> {
+    require_main_window(&window)?;
+    let script = user_scripts::create(&*state.db.conn()?, &input)?;
+    tracing::info!(script = script.id, "user script created");
+    Ok(script.into())
+}
+
+#[tauri::command]
+pub async fn script_update(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    id: String,
+    input: SaveScriptInput,
+) -> AppResult<ScriptInfo> {
+    require_main_window(&window)?;
+    Ok(user_scripts::update(&*state.db.conn()?, &id, &input)?.into())
+}
+
+#[tauri::command]
+pub async fn script_delete(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    id: String,
+) -> AppResult<()> {
+    require_main_window(&window)?;
+    user_scripts::delete(&*state.db.conn()?, &id)?;
+    tracing::info!(script = id, "user script deleted");
+    Ok(())
+}
+
+/// Upload a script to the terminal's server (private temp file) and run it in that
+/// terminal's shell, so its output and any `sudo` prompt appear there.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn script_run(
     window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     terminal_id: String,
     script_id: String,
     options: Vec<String>,
+    args: Option<Vec<String>>,
     sudo: bool,
 ) -> AppResult<()> {
     require_main_window(&window)?;
-    let script = scripts::find(&script_id)?;
-    let args = scripts::args_for(script, &options)?;
+    let script = scripts::resolve(
+        &*state.db.conn()?,
+        &script_id,
+        &options,
+        &args.unwrap_or_default(),
+    )?;
     let connection_id = state.ssh.terminal_connection_id(&terminal_id)?;
     let remote_path = scripts::temp_path();
     state
@@ -49,7 +91,7 @@ pub async fn script_run(
         .create_remote_file(
             &connection_id,
             &remote_path,
-            scripts::normalized_content(script).as_bytes(),
+            script.content.as_bytes(),
             0o600,
         )
         .await?;
@@ -57,7 +99,7 @@ pub async fn script_run(
         .ssh
         .write(
             &terminal_id,
-            scripts::command_line(&remote_path, &args, sudo).as_bytes(),
+            scripts::command_line(&remote_path, &script.args, sudo).as_bytes(),
         )
         .await?;
     tracing::info!(
@@ -69,7 +111,7 @@ pub async fn script_run(
     Ok(())
 }
 
-/// Run a built-in script non-interactively on one saved connection ("Run on servers").
+/// Run a script non-interactively on one saved connection ("Run on servers").
 /// Connects first when needed (prompts are resolved by the UI like for terminals) and
 /// disconnects again afterwards if no terminal uses the connection.
 #[tauri::command]
@@ -80,13 +122,18 @@ pub async fn script_exec(
     connection_id: String,
     script_id: String,
     options: Vec<String>,
+    args: Option<Vec<String>>,
     sudo: bool,
     overrides: Option<CredentialOverrides>,
     save_overrides: Option<bool>,
 ) -> AppResult<ExecOutput> {
     require_main_window(&window)?;
-    let script = scripts::find(&script_id)?;
-    let args = scripts::args_for(script, &options)?;
+    let script = scripts::resolve(
+        &*state.db.conn()?,
+        &script_id,
+        &options,
+        &args.unwrap_or_default(),
+    )?;
     let overrides = overrides.unwrap_or_default();
     let rec = repo::get(&*state.db.conn()?, &connection_id)?;
     let target = service::target_of(&rec)?;
@@ -110,8 +157,8 @@ pub async fn script_exec(
         .ssh
         .exec(
             &live,
-            &scripts::exec_command(&args, sudo),
-            scripts::normalized_content(script).as_bytes(),
+            &scripts::exec_command(&script.args, sudo),
+            script.content.as_bytes(),
             EXEC_TIMEOUT,
         )
         .await;

@@ -10,6 +10,7 @@ pub mod connections;
 pub mod groups;
 pub mod known_hosts;
 pub mod migrations;
+pub mod scripts;
 pub mod secrets;
 
 use std::path::{Path, PathBuf};

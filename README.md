@@ -27,6 +27,9 @@ Built with Tauri 2 · Vue 3 · TypeScript · Rust · Tailwind CSS · xterm.js ·
   **Run on servers…** runs a script on many saved connections at once (4 in parallel, over an exec
   channel; connects/disconnects as needed, asks for missing passwords one at a time, `sudo -n` for
   non-root users) and merges the results into one table that can be copied to Excel / Sheets.
+  **My scripts**: create, edit, duplicate (also from a built-in script) and delete your own bash
+  scripts in the app (stored in the local database), import a `.sh` file, pass arguments (`$1`, `$2`…)
+  and optionally declare result columns so that `value|value` lines are merged into one table.
 - **Info panel** (toggle) — host, port, user, auth, status, host-key fingerprint.
 - Dark / light / system theme, loading / empty / error states.
 

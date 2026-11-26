@@ -17,6 +17,7 @@ import Modal from "@/components/common/Modal.vue";
 import { scriptsApi, type Script } from "@/modules/scripts/api";
 import { parseOutput, rowTone, cellTone, toTsv, type ServerReport, type Tone } from "@/modules/scripts/report";
 import { CancelledError, runWithPrompts } from "@/modules/ssh/prompts";
+import { splitArgs } from "@/modules/scripts/args";
 import { errorMessage, toAppError } from "@/lib/ipc";
 import { useConnectionsStore } from "@/stores/connections";
 import { useToastStore } from "@/stores/toasts";
@@ -52,7 +53,10 @@ const phase = ref<Phase>("select");
 const filter = ref("");
 const selected = ref<Set<string>>(new Set());
 const enabled = ref<string[]>([]);
-const sudo = ref(true);
+const sudo = ref(props.script.needs_root);
+const argsText = ref("");
+/** Arguments parsed when the run starts (user scripts only). */
+let runArgs: string[] = [];
 const results = reactive(new Map<string, Result>());
 const order = ref<string[]>([]);
 const stopping = ref(false);
@@ -99,7 +103,13 @@ function useSudo(c: Connection) {
 }
 
 function exec(c: Connection, overrides?: { password?: string; passphrase?: string }, save?: boolean) {
-  return scriptsApi.exec(c.id, props.script.id, enabled.value, useSudo(c), overrides, save);
+  return scriptsApi.exec(
+    c.id,
+    props.script.id,
+    { options: enabled.value, args: runArgs, sudo: useSudo(c) },
+    overrides,
+    save,
+  );
 }
 
 function finish(r: Result, out: Awaited<ReturnType<typeof exec>>) {
@@ -155,6 +165,12 @@ async function runOne(r: Result) {
 
 async function start() {
   const targets = store.connections.filter((c) => selected.value.has(c.id));
+  try {
+    runArgs = props.script.builtin ? [] : splitArgs(argsText.value);
+  } catch (e) {
+    toasts.error("Invalid arguments", errorMessage(e));
+    return;
+  }
   if (!targets.length) return;
   results.clear();
   order.value = targets.map((c) => c.id);
@@ -181,7 +197,9 @@ async function start() {
 }
 
 // ---------------------------------------------------------------- report
-const header = computed(() => ["Server", ...props.script.columns]);
+const header = computed(() =>
+  props.script.columns.length ? ["Server", ...props.script.columns] : ["Server", "Output"],
+);
 const tableRows = computed(() =>
   list.value.flatMap((r) =>
     (r.report?.rows ?? []).map((row) => ({ server: r.connection.name, id: r.connection.id, row })),
@@ -230,6 +248,12 @@ const statusClass: Record<RunStatus, string> = {
   failed: "text-danger",
   skipped: "text-fg-subtle",
 };
+
+/** Script output (non-row lines) plus stderr. */
+function outputText(r: Result) {
+  return [...(r.report?.notes ?? []), r.stderr ? `stderr:\n${r.stderr}` : ""].filter(Boolean).join("\n");
+}
+
 function summary(r: Result) {
   if (r.status === "waiting") return "Waiting for your input…";
   if (r.status === "running") return "Running…";
@@ -306,6 +330,18 @@ function summary(r: Result) {
             connected are connected first and disconnected afterwards; saved passwords are used, missing ones are asked
             for one by one.
           </p>
+          <div v-if="!script.builtin">
+            <label class="label" for="bulk-args"
+              >Arguments <span class="font-normal text-fg-subtle">(optional)</span></label
+            >
+            <input
+              id="bulk-args"
+              v-model="argsText"
+              class="field font-mono text-xs"
+              placeholder="e.g. /var/www 'my folder'"
+            />
+            <p class="mt-1 text-[11px] text-fg-subtle">Passed as $1, $2, … to the script on every server.</p>
+          </div>
           <label v-for="o in script.options" :key="o.id" class="flex items-start gap-2">
             <input v-model="enabled" type="checkbox" :value="o.id" class="mt-1 accent-[var(--accent)]" />
             <span>
@@ -370,9 +406,27 @@ function summary(r: Result) {
           <pre
             v-if="expanded === r.connection.id"
             class="selectable max-h-48 overflow-auto bg-surface-2 px-3 py-2 font-mono text-[11px] whitespace-pre-wrap"
-            >{{ [...(r.report?.notes ?? []), r.stderr ? `stderr:\n${r.stderr}` : ""].filter(Boolean).join("\n") }}</pre>
+            >{{ outputText(r) }}</pre>
         </div>
       </div>
+
+      <!-- raw output (scripts without result columns) -->
+      <template v-if="!script.columns.length">
+        <h3 class="mt-3 mb-2 text-xs font-semibold tracking-wider text-fg-muted uppercase">Output</h3>
+        <div class="selectable max-h-[40vh] space-y-2 overflow-auto">
+          <p v-if="!list.some((r) => r.report)" class="py-4 text-center text-xs text-fg-muted">Waiting for results…</p>
+          <div v-for="r in list.filter((x) => x.report)" :key="r.connection.id" class="rounded-lg border border-line">
+            <div class="flex items-center gap-2 border-b border-line bg-surface-2 px-3 py-1 text-xs">
+              <span class="font-medium">{{ r.connection.name }}</span>
+              <span class="text-fg-subtle">{{ r.connection.username }}@{{ r.connection.host }}</span>
+              <span v-if="r.status === 'failed'" class="ml-auto text-danger">{{ r.error }}</span>
+            </div>
+            <pre class="max-h-60 overflow-auto px-3 py-2 font-mono text-[11px] whitespace-pre-wrap">{{
+              outputText(r) || "(no output)"
+            }}</pre>
+          </div>
+        </div>
+      </template>
 
       <!-- merged table -->
       <template v-if="script.columns.length">

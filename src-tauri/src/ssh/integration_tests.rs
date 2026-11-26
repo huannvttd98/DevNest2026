@@ -459,7 +459,7 @@ async fn exec_scripts_and_private_upload() {
     let out = manager
         .exec(
             &live,
-            &crate::scripts::exec_command(&[], false),
+            &crate::scripts::exec_command::<&str>(&[], false),
             crate::scripts::normalized_content(audit).as_bytes(),
             Duration::from_secs(60),
         )

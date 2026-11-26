@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { Copy, Play, Server, ShieldAlert } from "lucide-vue-next";
+import { Copy, CopyPlus, Pencil, Play, Server, ShieldAlert } from "lucide-vue-next";
 import Modal from "@/components/common/Modal.vue";
 import { scriptsApi, type Script } from "@/modules/scripts/api";
+import { splitArgs } from "@/modules/scripts/args";
 import { errorMessage } from "@/lib/ipc";
 import { useTabsStore } from "@/stores/tabs";
 import { useConnectionsStore } from "@/stores/connections";
 import { useToastStore } from "@/stores/toasts";
 
 const props = defineProps<{ script: Script }>();
-const emit = defineEmits<{ close: []; bulk: [] }>();
+const emit = defineEmits<{ close: []; bulk: []; edit: []; duplicate: [] }>();
 
 const tabs = useTabsStore();
 const connections = useConnectionsStore();
@@ -22,6 +23,7 @@ const targets = computed(() => tabs.tabs.filter((t) => t.state === "connected" &
 const targetId = ref<string>(targets.value.find((t) => t.id === tabs.activeId)?.id ?? targets.value[0]?.id ?? "");
 const target = computed(() => targets.value.find((t) => t.id === targetId.value) ?? null);
 const enabled = ref<string[]>([]);
+const argsText = ref("");
 const sudo = ref(false);
 const busy = ref(false);
 
@@ -59,7 +61,8 @@ async function run() {
   if (!t?.terminalId || busy.value) return;
   busy.value = true;
   try {
-    await scriptsApi.run(t.terminalId, props.script.id, enabled.value, sudo.value);
+    const args = props.script.builtin ? [] : splitArgs(argsText.value);
+    await scriptsApi.run(t.terminalId, props.script.id, { options: enabled.value, args, sudo: sudo.value });
     tabs.activate(t.id);
     toasts.success("Script started", `${props.script.name} → ${t.title}`);
     emit("close");
@@ -73,7 +76,21 @@ async function run() {
 
 <template>
   <Modal :title="script.name" width="900px" @close="emit('close')">
-    <p class="text-fg-muted">{{ script.description }}</p>
+    <div class="flex items-start gap-3">
+      <p class="min-w-0 flex-1 text-fg-muted">{{ script.description || "No description." }}</p>
+      <span
+        v-if="script.builtin"
+        class="shrink-0 rounded bg-accent-soft px-1.5 py-0.5 text-[11px] font-medium text-accent"
+      >
+        Built-in
+      </span>
+      <button v-if="!script.builtin" class="btn h-7 shrink-0 text-xs" @click="emit('edit')">
+        <Pencil :size="12" /> Edit
+      </button>
+      <button class="btn h-7 shrink-0 text-xs" @click="emit('duplicate')">
+        <CopyPlus :size="12" /> {{ script.builtin ? "Copy to my scripts" : "Duplicate" }}
+      </button>
+    </div>
 
     <!-- source -->
     <div class="mt-3 overflow-hidden rounded-lg border border-line">
@@ -105,6 +122,21 @@ async function run() {
         <p class="mt-1 text-[11px] text-fg-subtle">
           The script is uploaded to a private file in /tmp (deleted when it starts) and typed into this terminal. Make
           sure the terminal is at a shell prompt on that server.
+        </p>
+      </div>
+
+      <div v-if="!script.builtin">
+        <label class="label" for="script-args"
+          >Arguments <span class="font-normal text-fg-subtle">(optional)</span></label
+        >
+        <input
+          id="script-args"
+          v-model="argsText"
+          class="field font-mono text-xs"
+          placeholder="e.g. /var/www 'my folder'"
+        />
+        <p class="mt-1 text-[11px] text-fg-subtle">
+          Passed as $1, $2, … — separate with spaces, quote values that contain spaces.
         </p>
       </div>
 
