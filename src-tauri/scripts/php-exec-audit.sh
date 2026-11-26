@@ -154,6 +154,18 @@ if [ -n "$AC" ] && "$AC" -S > "$TMPD/apache" 2>/dev/null; then
   "$AC" -t -D DUMP_INCLUDES 2>/dev/null | grep -oE '/[^ ]+' | sort -u > "$TMPD/conffiles"
   [ -s "$TMPD/conffiles" ] || find /etc/apache2 /etc/httpd -name '*.conf' 2>/dev/null > "$TMPD/conffiles"
   grep -oE '\(/[^:()]+:[0-9]+\)' "$TMPD/apache" | sed -E 's/^\(//; s/:[0-9]+\)$//' | sort -u > "$TMPD/vhfiles"
+  # Rule cấp toàn server dạng:
+  #   <If "%{REQUEST_FILENAME} =~ m#...php...# && ...">  Require all denied  </If>
+  # -> lấy regex m#...# để thử với từng document root.
+  xargs -r awk '
+    { l = $0; sub(/^[ \t]+/, "", l); ll = tolower(l) }
+    ll ~ /^<if[ \t]/ && ll ~ /request_filename/ && ll ~ /php/ { hdr = l; inif = 1; den = 0; next }
+    inif && ll ~ /^<\/if>/ {
+      if (den && match(hdr, /m#[^#]+#/)) print substr(hdr, RSTART + 2, RLENGTH - 3)
+      inif = 0; next
+    }
+    inif && ll ~ /require[ \t]+all[ \t]+denied/ { den = 1 }
+  ' < "$TMPD/conffiles" 2>/dev/null > "$TMPD/ifregex"
 
   n=0
   while read -r vf; do
@@ -191,6 +203,14 @@ if [ -n "$AC" ] && "$AC" -S > "$TMPD/apache" 2>/dev/null; then
       ' < "$TMPD/conffiles" 2>/dev/null
       cat "$dr/.htaccess" 2>/dev/null
     } | awk "$DENY_AWK" > "$TMPD/deny"
+    if [ "$(cat "$TMPD/deny")" != 1 ]; then
+      while IFS= read -r re; do
+        if printf '%s
+' "$dr/devnest-probe.php" | grep -qP -- "$re" 2>/dev/null; then
+          echo 1 > "$TMPD/deny"; break
+        fi
+      done < "$TMPD/ifregex"
+    fi
     if [ "$(cat "$TMPD/deny")" = 1 ]; then st="ĐÃ CHẶN"; else st="CHƯA CHẶN"; fi
     printf '%s|%s|%s\n' "$name" "$dr" "$st"
   done | sort -u | while IFS='|' read -r name dr st; do
