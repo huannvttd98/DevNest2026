@@ -1,5 +1,6 @@
 pub mod app;
 pub mod connections;
+pub mod scripts;
 pub mod ssh;
 
 pub fn require_sftp_window(window: &tauri::WebviewWindow) -> crate::error::AppResult<()> {

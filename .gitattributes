@@ -1,0 +1,2 @@
+# Shell scripts are uploaded to Linux servers: never convert them to CRLF.
+*.sh text eol=lf

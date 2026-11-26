@@ -328,6 +328,75 @@ impl SshManager {
         self.terminal(terminal_id)?.resize(cols, rows).await
     }
 
+    /// Saved connection that a terminal belongs to.
+    pub fn terminal_connection_id(&self, terminal_id: &str) -> AppResult<String> {
+        Ok(self.terminal(terminal_id)?.connection_id.clone())
+    }
+
+    /// Create a new remote file over SFTP (fails if it already exists) with `mode`
+    /// permissions set at creation, so its content is never readable by other users.
+    pub async fn create_remote_file(
+        &self,
+        connection_id: &str,
+        remote_path: &str,
+        content: &[u8],
+        mode: u32,
+    ) -> AppResult<()> {
+        use russh_sftp::protocol::{FileAttributes, OpenFlags};
+
+        let live = self.live(connection_id)?.ok_or_else(|| {
+            AppError::new(ErrorCode::SshDisconnected, "SSH session is not connected")
+        })?;
+        let channel = live.handle.channel_open_session().await.map_err(|e| {
+            AppError::new(
+                ErrorCode::SshChannel,
+                format!("Cannot open SFTP channel: {e}"),
+            )
+        })?;
+        channel.request_subsystem(true, "sftp").await.map_err(|e| {
+            AppError::new(
+                ErrorCode::SshChannel,
+                format!("Cannot start SFTP subsystem: {e}"),
+            )
+        })?;
+        let sftp = SftpSession::new(channel.into_stream()).await.map_err(|e| {
+            AppError::new(
+                ErrorCode::SshChannel,
+                format!("Cannot initialize SFTP: {e}"),
+            )
+        })?;
+        let attributes = FileAttributes {
+            permissions: Some(mode),
+            ..FileAttributes::empty()
+        };
+        let mut file = sftp
+            .open_with_flags_and_attributes(
+                remote_path,
+                OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE,
+                attributes,
+            )
+            .await
+            .map_err(|e| {
+                AppError::new(
+                    ErrorCode::SshChannel,
+                    format!("Cannot create remote file: {e}"),
+                )
+            })?;
+        let written = async {
+            file.write_all(content).await?;
+            file.flush().await?;
+            file.close().await
+        }
+        .await;
+        let _ = sftp.close().await;
+        written.map_err(|e| {
+            AppError::new(
+                ErrorCode::SshChannel,
+                format!("Cannot write remote file: {e}"),
+            )
+        })
+    }
+
     pub async fn list_remote_dir(
         &self,
         connection_id: &str,

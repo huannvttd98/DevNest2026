@@ -4,6 +4,7 @@ mod commands;
 mod database;
 mod error;
 mod logging;
+mod scripts;
 mod secret;
 mod services;
 mod ssh;
@@ -74,6 +75,8 @@ pub fn run() {
             commands::ssh::ssh_list_dir,
             commands::ssh::ssh_download,
             commands::ssh::ssh_read_document,
+            commands::scripts::scripts_list,
+            commands::scripts::script_run,
         ])
         .build(tauri::generate_context!())
         .expect("error while building DevNest");

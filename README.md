@@ -20,6 +20,10 @@ Built with Tauri 2 · Vue 3 · TypeScript · Rust · Tailwind CSS · xterm.js ·
   folders, then use Download or drag a remote file to a local folder. The remote list shows modification time,
   owner/group, and permissions; creation time is unavailable with SFTP v3. Preview remote `.doc` and `.docx`
   files in the app. Replacing an existing file requires confirmation.
+- **Scripts** — built-in scripts (e.g. *PHP execution audit*: is only `index.php` executable on each
+  Nginx/Apache vhost?) can be viewed in the app and run in a connected terminal. The script is uploaded
+  over SFTP to a private `/tmp` file that is deleted as soon as it starts; optional `sudo`.
+  Sources live in `src-tauri/scripts/` and are compiled into the app.
 - **Info panel** (toggle) — host, port, user, auth, status, host-key fingerprint.
 - Dark / light / system theme, loading / empty / error states.
 
