@@ -22,7 +22,7 @@ Built with Tauri 2 · Vue 3 · TypeScript · Rust · Tailwind CSS · xterm.js ·
 - **Prompts on demand** — missing password / passphrase is asked at connect time, optionally saved.
 - **SSH Terminal** — xterm.js, multiple tabs (rename, close, Ctrl+Tab), resize sync, search,
   copy/paste, clickable links (Ctrl+click), disconnect detection and reconnect that keeps scrollback.
-- **SSH file download** — open a separate SFTP window from the active terminal, browse remote files and local
+- **SSH file download** — open a *Files* tab from the active terminal (one per server), browse remote files and local
   folders, then use Download or drag a remote file to a local folder. The remote list shows modification time,
   owner/group, and permissions; creation time is unavailable with SFTP v3. Preview remote `.doc` and `.docx`
   files in the app. Replacing an existing file requires confirmation.

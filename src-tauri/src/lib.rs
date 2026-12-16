@@ -53,7 +53,7 @@ pub fn run() {
 
             let handle = app.handle().clone();
             let prompts = AuthPrompts::new(Arc::new(move |ev: PromptEvent| {
-                // Only the main window answers (SFTP windows never connect).
+                // Only the main window answers auth prompts.
                 let _ = handle.emit_to("main", AUTH_PROMPT_EVENT, ev);
             }));
 

@@ -4,12 +4,14 @@ pub mod notes;
 pub mod scripts;
 pub mod ssh;
 
-pub fn require_sftp_window(window: &tauri::WebviewWindow) -> crate::error::AppResult<()> {
-    if window.label().starts_with("sftp-") {
+/// File-browser commands (local folders, SFTP list/download/read) are only served to the main
+/// window, which hosts the "Files" tabs.
+pub fn require_main_window(window: &tauri::WebviewWindow) -> crate::error::AppResult<()> {
+    if window.label() == "main" {
         Ok(())
     } else {
         Err(crate::error::AppError::validation(
-            "This command is only available in the SFTP window",
+            "This command is only available in the main window",
         ))
     }
 }

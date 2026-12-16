@@ -5,7 +5,7 @@ import Modal from "@/components/common/Modal.vue";
 import { scriptsApi, type Script } from "@/modules/scripts/api";
 import { splitArgs } from "@/modules/scripts/args";
 import { errorMessage } from "@/lib/ipc";
-import { useTabsStore } from "@/stores/tabs";
+import { useTabsStore, type TerminalTab } from "@/stores/tabs";
 import { useConnectionsStore } from "@/stores/connections";
 import { useToastStore } from "@/stores/toasts";
 
@@ -19,7 +19,7 @@ const toasts = useToastStore();
 const lines = computed(() => props.script.content.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n"));
 
 /** Terminals with a live shell the script can be typed into. */
-const targets = computed(() => tabs.tabs.filter((t) => t.state === "connected" && t.terminalId));
+const targets = computed(() => tabs.tabs.filter((t): t is TerminalTab => t.kind === "terminal" && t.state === "connected" && !!t.terminalId));
 const targetId = ref<string>(targets.value.find((t) => t.id === tabs.activeId)?.id ?? targets.value[0]?.id ?? "");
 const target = computed(() => targets.value.find((t) => t.id === targetId.value) ?? null);
 const enabled = ref<string[]>([]);

@@ -82,7 +82,7 @@ export const useUpdaterStore = defineStore("updater", () => {
     const dialogs = useDialogStore();
     const tabs = useTabsStore();
 
-    const open = tabs.tabs.filter((t) => t.state === "connected" || t.state === "connecting").length;
+    const open = tabs.tabs.filter((t) => t.kind === "terminal" && (t.state === "connected" || t.state === "connecting")).length;
     if (open > 0) {
       const ok = await dialogs.confirm({
         title: "Install update",

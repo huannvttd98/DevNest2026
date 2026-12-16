@@ -238,7 +238,7 @@ pub async fn ssh_list_dir(
     connection_id: String,
     remote_path: String,
 ) -> AppResult<crate::ssh::manager::RemoteDirectory> {
-    super::require_sftp_window(&window)?;
+    super::require_main_window(&window)?;
     state
         .ssh
         .list_remote_dir(&connection_id, &remote_path)
@@ -255,7 +255,7 @@ pub async fn ssh_download(
     file_name: String,
     overwrite: bool,
 ) -> AppResult<String> {
-    super::require_sftp_window(&window)?;
+    super::require_main_window(&window)?;
     state
         .ssh
         .download_file(
@@ -275,7 +275,7 @@ pub async fn ssh_read_document(
     connection_id: String,
     remote_path: String,
 ) -> AppResult<tauri::ipc::Response> {
-    super::require_sftp_window(&window)?;
+    super::require_main_window(&window)?;
     let bytes = state
         .ssh
         .read_document(&connection_id, &remote_path)

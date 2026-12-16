@@ -50,7 +50,7 @@ pub async fn local_list_dir(
     window: tauri::WebviewWindow,
     path: String,
 ) -> AppResult<LocalDirectory> {
-    super::require_sftp_window(&window)?;
+    super::require_main_window(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         let path = PathBuf::from(path).canonicalize()?;
         if !path.is_dir() {

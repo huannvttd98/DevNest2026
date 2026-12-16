@@ -82,7 +82,7 @@ function fmt(ts?: string | null) {
           <dt class="text-fg-subtle">Last used</dt>
           <dd>{{ fmt(conn.last_connected_at) }}</dd>
           <dt class="text-fg-subtle">Terminals</dt>
-          <dd>{{ tabs.tabs.filter((t) => t.connectionId === conn!.id).length }}</dd>
+          <dd>{{ tabs.tabs.filter((t) => t.kind === "terminal" && t.connectionId === conn!.id).length }}</dd>
           <template v-if="session?.hostKey">
             <dt class="text-fg-subtle">Host key</dt>
             <dd class="font-mono break-all">

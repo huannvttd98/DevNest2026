@@ -4,6 +4,7 @@ import { Plus, Server, SquareTerminal } from "lucide-vue-next";
 import Sidebar from "@/components/sidebar/Sidebar.vue";
 import TabBar from "@/components/tabs/TabBar.vue";
 import TerminalView from "@/components/terminal/TerminalView.vue";
+import ServerFilesView from "@/components/files/ServerFilesView.vue";
 import InfoPanel from "@/components/info/InfoPanel.vue";
 import StatusBar from "@/components/common/StatusBar.vue";
 import { useTabsStore } from "@/stores/tabs";
@@ -90,9 +91,10 @@ const recent = () =>
       <main class="flex min-w-0 flex-1 flex-col bg-surface">
         <TabBar v-if="tabs.tabs.length" />
         <div class="relative min-h-0 flex-1">
-          <!-- Every terminal stays mounted (v-show) so its buffer survives tab switches. -->
+          <!-- Every tab stays mounted (v-show) so terminal buffers and browsed folders survive tab switches. -->
           <div v-for="t in tabs.tabs" v-show="t.id === tabs.activeId" :key="t.id" class="absolute inset-0" role="tabpanel">
-            <TerminalView :tab="t" :active="t.id === tabs.activeId" />
+            <TerminalView v-if="t.kind === 'terminal'" :tab="t" :active="t.id === tabs.activeId" />
+            <ServerFilesView v-else :connection-id="t.connectionId" />
           </div>
 
           <!-- welcome -->

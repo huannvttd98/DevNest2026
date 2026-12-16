@@ -17,7 +17,18 @@ export interface TerminalTab {
   message?: string;
 }
 
-export type Tab = TerminalTab;
+/** SFTP file browser for a connection (uses that connection's live SSH session). */
+export interface FilesTab {
+  id: string;
+  kind: "files";
+  connectionId: string;
+  title: string;
+  customTitle: boolean;
+}
+
+export type Tab = TerminalTab | FilesTab;
+
+const filesTitle = (name: string) => `Files · ${name}`;
 
 let seq = 1;
 
@@ -54,9 +65,28 @@ export const useTabsStore = defineStore("tabs", () => {
     return tab;
   }
 
-  function patch(id: string, p: Partial<TerminalTab>) {
+  /** Open the file browser for a connection, or switch to the one already open. */
+  function openFiles(conn: Connection): FilesTab {
+    const existing = tabs.value.find((t): t is FilesTab => t.kind === "files" && t.connectionId === conn.id);
+    if (existing) {
+      activeId.value = existing.id;
+      return existing;
+    }
+    const tab: FilesTab = {
+      id: `tab-${seq++}`,
+      kind: "files",
+      connectionId: conn.id,
+      title: uniqueTitle(filesTitle(conn.name)),
+      customTitle: false,
+    };
+    tabs.value.push(tab);
+    activeId.value = tab.id;
+    return tab;
+  }
+
+  function patch(id: string, p: Partial<Omit<TerminalTab, "id" | "kind">>) {
     const t = get(id);
-    if (t) Object.assign(t, p);
+    if (t?.kind === "terminal") Object.assign(t, p);
   }
 
   function activate(id: string) {
@@ -80,7 +110,7 @@ export const useTabsStore = defineStore("tabs", () => {
       const next = tabs.value[i] ?? tabs.value[i - 1] ?? null;
       activeId.value = next?.id ?? null;
     }
-    if (tab.terminalId) {
+    if (tab.kind === "terminal" && tab.terminalId) {
       try {
         await sshApi.close(tab.terminalId);
       } catch {
@@ -96,7 +126,7 @@ export const useTabsStore = defineStore("tabs", () => {
   /** Keep default titles in sync when a connection is renamed. */
   function syncTitles(conn: Connection) {
     for (const t of tabs.value) {
-      if (t.connectionId === conn.id && !t.customTitle) t.title = conn.name;
+      if (t.connectionId === conn.id && !t.customTitle) t.title = t.kind === "files" ? filesTitle(conn.name) : conn.name;
     }
   }
 
@@ -107,5 +137,5 @@ export const useTabsStore = defineStore("tabs", () => {
     activeId.value = tabs.value[n].id;
   }
 
-  return { tabs, activeId, active, get, openTerminal, patch, activate, rename, close, closeForConnection, syncTitles, cycle };
+  return { tabs, activeId, active, get, openTerminal, openFiles, patch, activate, rename, close, closeForConnection, syncTitles, cycle };
 });

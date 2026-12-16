@@ -70,7 +70,7 @@ function groupMenu(e: MouseEvent, g: Group) {
 }
 
 function openCount(id: string) {
-  return tabs.tabs.filter((t) => t.connectionId === id).length;
+  return tabs.tabs.filter((t) => t.kind === "terminal" && t.connectionId === id).length;
 }
 
 function onKey(e: KeyboardEvent, c: Connection) {

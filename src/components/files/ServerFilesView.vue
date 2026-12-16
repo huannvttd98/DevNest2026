@@ -2,23 +2,19 @@
 import { computed, onMounted, ref } from "vue";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ArrowUp, BookOpen, Download, File, Folder, HardDrive, LoaderCircle, RefreshCw, Server } from "lucide-vue-next";
-import DialogHost from "@/components/dialogs/DialogHost.vue";
 import Modal from "@/components/common/Modal.vue";
-import Toasts from "@/components/common/Toasts.vue";
 import { connectionsApi } from "@/modules/connections/api";
 import { filesApi, type LocalDirectory, type LocalFileEntry } from "@/modules/files/api";
 import { sshApi, type RemoteDirectory, type RemoteFileEntry } from "@/modules/ssh/api";
 import { toAppError } from "@/lib/ipc";
 import { useDialogStore } from "@/stores/dialogs";
 import { useToastStore } from "@/stores/toasts";
-import { useUiStore } from "@/stores/ui";
 import type { Connection } from "@/modules/connections/types";
 
 const props = defineProps<{ connectionId: string }>();
 
 const dialogs = useDialogStore();
 const toasts = useToastStore();
-useUiStore();
 
 const connection = ref<Connection | null>(null);
 const remoteDirectory = ref<RemoteDirectory | null>(null);
@@ -291,7 +287,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <main class="flex h-full flex-col bg-app">
+  <div class="flex h-full flex-col bg-app">
     <header class="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-surface px-4">
       <Server :size="16" class="text-accent" />
       <div class="min-w-0 flex-1">
@@ -523,8 +519,5 @@ onMounted(async () => {
         class="max-h-[65vh] overflow-auto whitespace-pre-wrap break-words rounded-md bg-surface-2 p-4 font-sans text-sm leading-6 text-fg"
         >{{ previewContent }}</pre>
     </Modal>
-
-    <DialogHost />
-    <Toasts />
-  </main>
+  </div>
 </template>

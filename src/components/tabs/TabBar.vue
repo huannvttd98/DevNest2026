@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, ref } from "vue";
-import { LoaderCircle, PanelRight, PanelRightClose, SquareTerminal, Unplug, X } from "lucide-vue-next";
+import { FolderOpen, LoaderCircle, PanelRight, PanelRightClose, SquareTerminal, Unplug, X } from "lucide-vue-next";
 import ContextMenu, { type MenuItem } from "@/components/common/ContextMenu.vue";
 import { useTabsStore, type Tab } from "@/stores/tabs";
 import { useUiStore } from "@/stores/ui";
@@ -49,7 +49,7 @@ function tabMenu(e: MouseEvent, t: Tab) {
         :aria-selected="t.id === tabs.activeId"
         class="group relative flex max-w-[220px] min-w-[120px] cursor-pointer items-center gap-1.5 border-r border-line pr-1 pl-3 text-[13px]"
         :class="t.id === tabs.activeId ? 'bg-surface text-fg' : 'text-fg-muted hover:bg-hover'"
-        :title="t.message ? `${t.title} — ${t.message}` : t.title"
+        :title="t.kind === 'terminal' && t.message ? `${t.title} — ${t.message}` : t.title"
         @click="tabs.activate(t.id)"
         @auxclick.middle="tabs.close(t.id)"
         @dblclick="startRename(t)"
@@ -58,7 +58,8 @@ function tabMenu(e: MouseEvent, t: Tab) {
         @contextmenu.prevent="tabMenu($event, t)"
       >
         <span v-if="t.id === tabs.activeId" class="absolute inset-x-0 top-0 h-0.5 bg-accent" />
-        <LoaderCircle v-if="t.state === 'connecting'" :size="13" class="shrink-0 animate-spin text-warn" />
+        <FolderOpen v-if="t.kind === 'files'" :size="13" class="shrink-0 text-accent" />
+        <LoaderCircle v-else-if="t.state === 'connecting'" :size="13" class="shrink-0 animate-spin text-warn" />
         <Unplug v-else-if="t.state === 'closed' || t.state === 'error'" :size="13" class="shrink-0" :class="t.state === 'error' ? 'text-danger' : 'text-fg-subtle'" />
         <SquareTerminal v-else :size="13" class="shrink-0 text-ok" />
         <input

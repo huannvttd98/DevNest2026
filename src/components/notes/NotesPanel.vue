@@ -43,7 +43,7 @@ const editor = shallowRef<{ note: Note | null; initial?: Partial<SaveNoteInput> 
 const menu = ref<{ x: number; y: number; items: MenuItem[] } | null>(null);
 
 const activeConnectionId = computed(() => tabs.active?.connectionId ?? null);
-const canPaste = computed(() => tabs.active?.state === "connected");
+const canPaste = computed(() => tabs.active?.kind === "terminal" && tabs.active.state === "connected");
 const sections = computed(() =>
   buildSections(store.notes, {
     query: query.value,
