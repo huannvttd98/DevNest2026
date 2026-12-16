@@ -22,6 +22,7 @@ const authLabel = computed(() => {
   const c = conn.value;
   if (!c) return "";
   if (c.auth_type === "password") return c.has_password ? "Password (saved)" : "Password (ask)";
+  if (c.auth_type === "agent") return "SSH agent";
   return c.key_source === "vault" ? "Private key (vault)" : "Private key (file)";
 });
 

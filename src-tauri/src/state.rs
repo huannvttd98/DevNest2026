@@ -3,12 +3,15 @@ use std::path::PathBuf;
 use crate::database::Db;
 use crate::error::{AppError, AppResult};
 use crate::ssh::SshManager;
+use crate::ssh::prompts::AuthPrompts;
 use crate::vault::Vault;
 
 pub struct AppState {
     pub db: Db,
     vault: Result<Vault, AppError>,
     pub ssh: SshManager,
+    /// Server questions waiting for the user (one-time codes, ...).
+    pub prompts: AuthPrompts,
     pub data_dir: PathBuf,
     pub log_dir: PathBuf,
 }
@@ -18,6 +21,7 @@ impl AppState {
         db: Db,
         vault: Result<Vault, AppError>,
         ssh: SshManager,
+        prompts: AuthPrompts,
         data_dir: PathBuf,
         log_dir: PathBuf,
     ) -> Self {
@@ -25,6 +29,7 @@ impl AppState {
             db,
             vault,
             ssh,
+            prompts,
             data_dir,
             log_dir,
         }

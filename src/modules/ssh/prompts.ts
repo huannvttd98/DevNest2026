@@ -20,6 +20,8 @@ export interface PromptContext {
 /**
  * Run an SSH operation and resolve interactive requirements reported by the backend:
  * unknown / changed host key, missing password, missing or wrong key passphrase.
+ * (Questions asked by the server during login – one-time codes – are answered while the
+ * backend waits, see `authPrompts.ts`; cancelling one ends up here as `CANCELLED`.)
  * Retries with the user's answers; throws CancelledError if the user cancels.
  */
 export async function runWithPrompts<T>(
@@ -36,6 +38,9 @@ export async function runWithPrompts<T>(
     } catch (raw) {
       const e: AppError = toAppError(raw);
       switch (e.code) {
+        case "CANCELLED":
+          if (e.details?.prompt === true) throw new CancelledError();
+          throw e;
         case "HOST_KEY_UNKNOWN":
         case "HOST_KEY_CHANGED": {
           const info = e.details as unknown as HostKeyInfo;
@@ -48,6 +53,8 @@ export async function runWithPrompts<T>(
         case "SSH_AUTH_FAILED": {
           // A failed password login: let the user retype it (only for password logins we prompted).
           if (e.code === "SSH_AUTH_FAILED" && overrides.password === undefined) throw e;
+          // The password was fine; a later step (one-time code) failed.
+          if (e.details?.second_factor === true) throw e;
           const r = await dialogs.credential({
             secret: "password",
             connectionName: ctx.connectionName,

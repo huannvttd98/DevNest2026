@@ -3,10 +3,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use russh::client::{self, AuthResult, DisconnectReason, Handle};
-use russh::keys::{
-    HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificate, decode_secret_key,
-};
+use russh::client::{self, DisconnectReason, Handle};
+use russh::keys::{HashAlg, PrivateKey, PublicKeyOrCertificate, decode_secret_key};
 use serde::Serialize;
 use serde_json::json;
 use zeroize::Zeroizing;
@@ -14,6 +12,8 @@ use zeroize::Zeroizing;
 use crate::database::known_hosts::KnownHost;
 use crate::error::{AppError, AppResult, ErrorCode};
 use crate::secret::Secret;
+pub use crate::ssh::auth::AuthPrompter;
+use crate::ssh::auth::{self, DecodedKey};
 use crate::ssh::options::SshOptions;
 
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -44,6 +44,8 @@ pub enum Credentials {
         key: KeyMaterial,
         passphrase: Option<Secret>,
     },
+    /// Keys held by a running SSH agent (OpenSSH agent, Pageant, ssh-agent).
+    Agent,
 }
 
 /// Information about the server host key presented to the UI.
@@ -197,7 +199,7 @@ fn load_key(material: &KeyMaterial, passphrase: Option<&Secret>) -> AppResult<Pr
 }
 
 /// Expand a leading `~` to the user's home directory.
-fn expand_home(path: &str) -> std::path::PathBuf {
+pub(crate) fn expand_home(path: &str) -> std::path::PathBuf {
     let rest = path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\"));
     match (rest, std::env::home_dir()) {
         (Some(rest), Some(home)) => home.join(rest),
@@ -304,22 +306,28 @@ pub fn map_russh_error(e: russh::Error, target: &Target) -> AppError {
 }
 
 /// Connect and authenticate. `known` are the trusted keys for this host:port.
+/// `prompter` answers questions the stored credentials cannot (one-time codes, ...);
+/// without one such a server fails with `SSH_AUTH_FAILED`.
 pub async fn connect(
     target: &Target,
     creds: &Credentials,
     known: Vec<KnownHost>,
     on_disconnect: Option<DisconnectCallback>,
+    prompter: Option<&AuthPrompter>,
 ) -> AppResult<Connected> {
     // Decode the key first: fail fast on passphrase problems before touching the network.
     let key = match creds {
-        Credentials::Key { key, passphrase } => Some(load_key(key, passphrase.as_ref())?),
+        Credentials::Key { key, passphrase } => Some(DecodedKey {
+            key: Arc::new(load_key(key, passphrase.as_ref())?),
+            cert: auth::certificate_for(key),
+        }),
         Credentials::Password(p) if p.is_empty() => {
             return Err(AppError::new(
                 ErrorCode::AuthPasswordRequired,
                 "Password is required",
             ));
         }
-        Credentials::Password(_) => None,
+        Credentials::Password(_) | Credentials::Agent => None,
     };
 
     let config = Arc::new(client::Config {
@@ -345,62 +353,24 @@ pub async fn connect(
         .to_string();
     let addr = (host, target.port);
 
-    let fut = async {
-        let mut handle = client::connect(config, addr, handler)
-            .await
-            .map_err(|e| map_connect_error(e, target))?;
-
-        let result = match (creds, key) {
-            (Credentials::Password(p), _) => handle
-                .authenticate_password(target.username.clone(), p.expose().to_string())
-                .await
-                .map_err(|e| map_russh_error(e, target))?,
-            (Credentials::Key { .. }, Some(key)) => {
-                let hash = handle
-                    .best_supported_rsa_hash()
-                    .await
-                    .map_err(|e| map_russh_error(e, target))?
-                    .flatten();
-                handle
-                    .authenticate_publickey(
-                        target.username.clone(),
-                        PrivateKeyWithHashAlg::new(Arc::new(key), hash),
-                    )
-                    .await
-                    .map_err(|e| map_russh_error(e, target))?
-            }
-            (Credentials::Key { .. }, None) => unreachable!("key decoded above"),
-        };
-
-        match result {
-            AuthResult::Success => Ok(handle),
-            AuthResult::Failure { .. } => {
-                let _ = handle
-                    .disconnect(russh::Disconnect::ByApplication, "", "en")
-                    .await;
-                let what = match creds {
-                    Credentials::Password(_) => "password",
-                    Credentials::Key { .. } => "private key",
-                };
-                Err(AppError::new(
-                    ErrorCode::SshAuthFailed,
-                    format!(
-                        "Authentication failed for user '{}' ({what})",
-                        target.username
-                    ),
-                ))
-            }
-        }
-    };
-
-    let handle = tokio::time::timeout(CONNECT_TIMEOUT, fut)
+    // Only the transport is bounded here; authentication bounds each network step itself,
+    // so the time the user needs to type a code does not count.
+    let mut handle = tokio::time::timeout(CONNECT_TIMEOUT, client::connect(config, addr, handler))
         .await
         .map_err(|_| {
             AppError::new(
                 ErrorCode::SshTimeout,
                 format!("Connection to {}:{} timed out", target.host, target.port),
             )
-        })??;
+        })?
+        .map_err(|e| map_connect_error(e, target))?;
+
+    if let Err(e) = auth::authenticate(&mut handle, target, creds, key, prompter).await {
+        let _ = handle
+            .disconnect(russh::Disconnect::ByApplication, "", "en")
+            .await;
+        return Err(e);
+    }
 
     let host_key = accepted.lock().ok().and_then(|g| g.clone());
     Ok(Connected { handle, host_key })

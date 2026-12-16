@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
-import { KeyRound, ShieldAlert, ShieldQuestion } from "lucide-vue-next";
+import { KeyRound, ShieldAlert, ShieldCheck, ShieldQuestion } from "lucide-vue-next";
 import Modal from "@/components/common/Modal.vue";
 import { useDialogStore, type DialogRequest } from "@/stores/dialogs";
+import { promptLabel } from "@/modules/ssh/authPrompts";
 
 const dialogs = useDialogStore();
 const text = ref("");
 const save = ref(false);
 const changedAck = ref(false);
+const answers = ref<string[]>([]);
 
 watch(
   () => dialogs.current,
@@ -15,6 +17,7 @@ watch(
     text.value = d?.kind === "input" ? d.value : "";
     save.value = false;
     changedAck.value = false;
+    answers.value = d?.kind === "authPrompt" ? d.request.fields.map(() => "") : [];
   },
 );
 
@@ -32,6 +35,7 @@ function resolveCancel(d: DialogRequest) {
       return d.resolve(false);
     case "input":
     case "credential":
+    case "authPrompt":
       return d.resolve(null);
   }
 }
@@ -42,6 +46,7 @@ function accept() {
   if (d.kind === "input" && !text.value.trim()) return;
   if (d.kind === "credential" && !text.value) return;
   if (d.kind === "hostKey" && d.changed && !changedAck.value) return;
+  if (d.kind === "authPrompt" && answers.value.some((a) => !a)) return;
   dialogs.close();
   switch (d.kind) {
     case "confirm":
@@ -51,6 +56,8 @@ function accept() {
       return d.resolve(text.value.trim());
     case "credential":
       return d.resolve({ value: text.value, save: save.value });
+    case "authPrompt":
+      return d.resolve([...answers.value]);
   }
 }
 </script>
@@ -114,6 +121,47 @@ function accept() {
       <template #footer>
         <button class="btn" @click="cancel">Cancel</button>
         <button class="btn btn-primary" :disabled="!text" @click="accept">Connect</button>
+      </template>
+    </Modal>
+
+    <!-- Server question during login (one-time code, ...) -->
+    <Modal
+      v-else-if="dialogs.current.kind === 'authPrompt'"
+      :title="dialogs.current.request.name.trim() || 'Verification required'"
+      width="440px"
+      @close="cancel"
+    >
+      <form class="space-y-3" @submit.prevent="accept">
+        <div class="flex items-start gap-3">
+          <ShieldCheck :size="20" class="mt-0.5 shrink-0 text-accent" />
+          <p class="text-fg-muted">
+            <span class="font-medium text-fg">{{ dialogs.current.request.username }}@{{ dialogs.current.request.host }}</span>
+            ({{ dialogs.current.request.label }}) asks for additional verification.
+          </p>
+        </div>
+        <p
+          v-if="dialogs.current.request.instructions.trim()"
+          class="selectable whitespace-pre-line rounded-md bg-surface-2 px-2.5 py-1.5 text-xs text-fg-muted"
+        >{{ dialogs.current.request.instructions.trim() }}</p>
+        <div v-for="(f, i) in dialogs.current.request.fields" :key="i">
+          <label class="label" :for="`auth-prompt-${i}`">{{ promptLabel(f.prompt) }}</label>
+          <input
+            :id="`auth-prompt-${i}`"
+            v-model="answers[i]"
+            :type="f.echo ? 'text' : 'password'"
+            class="field"
+            autocomplete="one-time-code"
+            spellcheck="false"
+            :autofocus="i === 0"
+          />
+        </div>
+        <p class="text-xs text-fg-subtle">The server is waiting – answer within about two minutes. Nothing typed here is saved.</p>
+        <!-- Enter submits -->
+        <button type="submit" class="hidden" aria-hidden="true" tabindex="-1" />
+      </form>
+      <template #footer>
+        <button class="btn" @click="cancel">Cancel</button>
+        <button class="btn btn-primary" :disabled="answers.some((a) => !a)" @click="accept">Verify</button>
       </template>
     </Modal>
 

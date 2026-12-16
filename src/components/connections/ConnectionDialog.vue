@@ -8,7 +8,7 @@ import { useConnectionsStore } from "@/stores/connections";
 import { useToastStore } from "@/stores/toasts";
 import { useTabsStore } from "@/stores/tabs";
 import { connectionsApi } from "@/modules/connections/api";
-import type { Connection, SaveConnectionInput, SecretUpdate } from "@/modules/connections/types";
+import type { AuthType, Connection, SaveConnectionInput, SecretUpdate } from "@/modules/connections/types";
 import { validateConnection, type FormErrors } from "@/modules/connections/validation";
 import { CancelledError, runWithPrompts } from "@/modules/ssh/prompts";
 import { toAppError } from "@/lib/ipc";
@@ -28,7 +28,7 @@ const form = reactive({
   host: c?.host ?? "",
   port: c?.port ?? 22,
   username: c?.username ?? "",
-  authType: c?.auth_type ?? ("password" as "password" | "key"),
+  authType: c?.auth_type ?? ("password" as AuthType),
   keySource: c?.key_source ?? ("path" as "path" | "vault"),
   keyPath: c?.key_path ?? "",
   password: "",
@@ -87,7 +87,7 @@ function buildInput(): SaveConnectionInput {
     key_source: isKey ? form.keySource : null,
     key_path: isKey && form.keySource === "path" ? form.keyPath.trim() : null,
     ssh_options: form.sshOptions,
-    password: isKey ? { action: "keep" } : secret(form.password, form.clearPassword),
+    password: form.authType === "password" ? secret(form.password, form.clearPassword) : { action: "keep" },
     passphrase: isKey ? secret(form.passphrase, form.clearPassphrase) : { action: "keep" },
     private_key: privateKey,
   };
@@ -193,7 +193,7 @@ function fieldClass(key: keyof FormErrors) {
         <legend class="label">Authentication</legend>
         <div class="inline-flex rounded-md border border-line p-0.5">
           <button
-            v-for="opt in [{ v: 'password', l: 'Password' }, { v: 'key', l: 'Private key' }] as const"
+            v-for="opt in [{ v: 'password', l: 'Password' }, { v: 'key', l: 'Private key' }, { v: 'agent', l: 'SSH agent' }] as const"
             :key="opt.v"
             type="button"
             class="rounded px-3 py-1 text-xs font-medium"
@@ -222,6 +222,13 @@ function fieldClass(key: keyof FormErrors) {
         </label>
       </div>
 
+      <!-- SSH agent -->
+      <div v-else-if="form.authType === 'agent'" class="rounded-lg border border-line bg-surface-2 p-3 text-xs text-fg-muted">
+        Uses the keys of a running SSH agent – on Windows the <b>OpenSSH Authentication Agent</b> service or
+        <b>Pageant</b>, on macOS / Linux <code>ssh-agent</code> (<code>SSH_AUTH_SOCK</code>). Add your key with
+        <code>ssh-add</code> first. Hardware keys (YubiKey, FIDO) work when the agent holds them. Nothing is stored in DevNest.
+      </div>
+
       <!-- Private key -->
       <div v-else class="space-y-3 rounded-lg border border-line bg-surface-2 p-3">
         <div class="flex gap-4 text-xs">
@@ -240,7 +247,10 @@ function fieldClass(key: keyof FormErrors) {
             <button type="button" class="btn shrink-0" @click="pickKey('keyPath')"><FolderOpen :size="14" /> Browse</button>
           </div>
           <p v-if="submitted && errors.keyPath" class="mt-1 text-xs text-danger">{{ errors.keyPath }}</p>
-          <p class="mt-1 text-xs text-fg-subtle">OpenSSH, PEM (RSA/ECDSA/Ed25519) and PuTTY .ppk keys are supported.</p>
+          <p class="mt-1 text-xs text-fg-subtle">
+            OpenSSH, PEM (RSA/ECDSA/Ed25519) and PuTTY .ppk keys are supported. An OpenSSH certificate next to the key
+            (<code>&lt;key&gt;-cert.pub</code>) is used automatically.
+          </p>
         </div>
 
         <div v-else class="space-y-2">

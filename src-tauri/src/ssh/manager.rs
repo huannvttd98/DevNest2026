@@ -224,13 +224,15 @@ impl SshManager {
     }
 
     /// Return the live connection, connecting first if needed.
-    /// `creds` is only evaluated when a new connection must be established.
+    /// `creds` is only evaluated when a new connection must be established;
+    /// `prompter` answers the server's extra questions (one-time codes, ...).
     pub async fn ensure_connected<F>(
         &self,
         connection_id: &str,
         target: &Target,
         known: Vec<KnownHost>,
         creds: F,
+        prompter: Option<&client::AuthPrompter>,
     ) -> AppResult<(Arc<LiveConnectionHandle>, bool)>
     where
         F: FnOnce() -> AppResult<Credentials>,
@@ -253,7 +255,7 @@ impl SshManager {
         let generation = self.shared.generation.fetch_add(1, Ordering::Relaxed);
         let on_disconnect = self.disconnect_callback(connection_id.to_string(), generation);
 
-        match client::connect(target, &creds, known, Some(on_disconnect)).await {
+        match client::connect(target, &creds, known, Some(on_disconnect), prompter).await {
             Ok(connected) => {
                 let live = Arc::new(LiveConnection {
                     generation,
@@ -274,7 +276,8 @@ impl SshManager {
                     ErrorCode::AuthPasswordRequired
                     | ErrorCode::KeyPassphraseRequired
                     | ErrorCode::HostKeyUnknown
-                    | ErrorCode::HostKeyChanged => Status::Disconnected,
+                    | ErrorCode::HostKeyChanged
+                    | ErrorCode::Cancelled => Status::Disconnected,
                     _ => Status::Error,
                 };
                 self.emit(connection_id, status, Some(e.message.clone()));

@@ -9,8 +9,14 @@ Built with Tauri 2 · Vue 3 · TypeScript · Rust · Tailwind CSS · xterm.js ·
 ## Features (current)
 
 - **SSH Connection Manager** — create / edit / delete connections, groups, filter, move between groups.
-- **Authentication** — password or private key (OpenSSH, PEM, PuTTY `.ppk`; Ed25519 / ECDSA / RSA),
-  key from a file path or stored in the DevNest vault, optional passphrase.
+- **Authentication** — password, private key (OpenSSH, PEM, PuTTY `.ppk`; Ed25519 / ECDSA / RSA),
+  key from a file path or stored in the DevNest vault, optional passphrase, or an **SSH agent**
+  (Windows OpenSSH agent / Pageant, `ssh-agent` on macOS; also hardware keys held by the agent).
+  An OpenSSH user certificate next to the key file (`<key>-cert.pub`) is used automatically.
+- **Two-step login** — servers that ask more after the first method (`AuthenticationMethods
+  publickey,keyboard-interactive`, PAM password + one-time code, Duo, `publickey,password`) show the
+  server's question in a dialog while the session waits; the connection's password answers a
+  `Password:` prompt by itself. Codes are never saved. Not supported: `hostbased`, GSSAPI/Kerberos.
 - **Test connection** from the form, with clear error messages (unreachable, timeout, auth failed, bad key…).
 - **Host key verification (TOFU)** — unknown keys must be confirmed; a changed key shows a MITM warning.
 - **Prompts on demand** — missing password / passphrase is asked at connect time, optionally saved.

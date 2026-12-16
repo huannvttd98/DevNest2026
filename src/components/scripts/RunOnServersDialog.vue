@@ -143,7 +143,12 @@ function finish(r: Result, out: Awaited<ReturnType<typeof exec>>) {
 }
 
 function fail(r: Result, e: unknown) {
-  if (toAppError(e).code === "CANCELLED") {
+  const err = toAppError(e);
+  if (err.code === "CANCELLED" && err.details?.prompt === true) {
+    // The user cancelled the server's verification question.
+    r.status = "skipped";
+    r.error = "Cancelled";
+  } else if (err.code === "CANCELLED") {
     r.status = "skipped";
     r.error = "Stopped";
   } else if (e instanceof CancelledError) {

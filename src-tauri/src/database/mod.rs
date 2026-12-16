@@ -138,6 +138,52 @@ mod tests {
     }
 
     #[test]
+    fn v4_keeps_existing_connections_and_allows_agent() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        let m = migrations::migrations();
+        m.to_version(&mut conn, 3).unwrap();
+        conn.execute_batch(
+            "INSERT INTO connection_groups (id, name, created_at, updated_at) VALUES ('g', 'G', 't', 't');
+             INSERT INTO connections (id, group_id, name, host, port, username, auth_type, key_source,
+                 key_path, created_at, updated_at, ssh_options)
+             VALUES ('c', 'g', 'srv', 'h', 2222, 'root', 'key', 'path', '~/.ssh/id', 't', 't', 'Ciphers=+aes128-cbc');",
+        )
+        .unwrap();
+        m.to_latest(&mut conn).unwrap();
+
+        let (group, port, key_path, options): (String, u16, String, String) = conn
+            .query_row(
+                "SELECT group_id, port, key_path, ssh_options FROM connections WHERE id = 'c'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (group.as_str(), port, key_path.as_str(), options.as_str()),
+            ("g", 2222, "~/.ssh/id", "Ciphers=+aes128-cbc")
+        );
+        conn.execute(
+            "UPDATE connections SET auth_type = 'agent', key_source = NULL, key_path = NULL WHERE id = 'c'",
+            [],
+        )
+        .unwrap();
+        assert!(
+            conn.execute("UPDATE connections SET auth_type = 'nope'", [])
+                .is_err()
+        );
+        // The foreign key to groups still works after the rebuild.
+        conn.execute("DELETE FROM connection_groups WHERE id = 'g'", [])
+            .unwrap();
+        let group: Option<String> = conn
+            .query_row("SELECT group_id FROM connections WHERE id = 'c'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(group, None);
+    }
+
+    #[test]
     fn prune_keeps_newest_five() {
         let dir = tempfile::tempdir().unwrap();
         for i in 0..8 {

@@ -123,6 +123,7 @@ pub fn save(
                 secrets::delete(&tx, &id, SecretKind::PrivateKey)?;
             }
         }
+        AuthType::Agent => secrets::delete_all(&tx, &id)?,
     }
 
     if fields.auth_type == AuthType::Key
@@ -212,6 +213,7 @@ pub fn credentials_for(
             };
             Ok(Credentials::Key { key, passphrase })
         }
+        AuthType::Agent => Ok(Credentials::Agent),
     }
 }
 
@@ -273,6 +275,7 @@ pub fn test_params(
             )?;
             Credentials::Key { key, passphrase }
         }
+        AuthType::Agent => Credentials::Agent,
     };
     Ok((target, creds))
 }
@@ -404,6 +407,28 @@ mod tests {
         let rec = save(&db, &vault, Some(&rec.id), &inp2).unwrap();
         assert!(!rec.has_password);
         assert!(rec.has_passphrase);
+    }
+
+    #[test]
+    fn switching_to_agent_drops_all_secrets() {
+        let db = Db::open_in_memory().unwrap();
+        let vault = Vault::open(&MemoryStore::default()).unwrap();
+        let mut inp = input(AuthType::Key);
+        inp.passphrase = SecretUpdate::Set {
+            value: Secret::new("pp"),
+        };
+        let rec = save(&db, &vault, None, &inp).unwrap();
+        assert!(rec.has_passphrase);
+
+        let rec = save(&db, &vault, Some(&rec.id), &input(AuthType::Agent)).unwrap();
+        assert_eq!(rec.auth_type, AuthType::Agent);
+        assert!(!rec.has_password && !rec.has_passphrase && !rec.has_private_key);
+        assert_eq!(rec.key_source, None);
+        assert_eq!(rec.key_path, None);
+        assert!(matches!(
+            credentials_for(&db, &vault, &rec, &CredentialOverrides::default()).unwrap(),
+            Credentials::Agent
+        ));
     }
 
     #[test]

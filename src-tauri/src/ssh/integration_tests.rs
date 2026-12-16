@@ -49,7 +49,7 @@ fn password(env: &Env) -> Credentials {
 
 /// Learn the server key through the TOFU error, like the UI does.
 async fn trusted(env: &Env) -> Vec<KnownHost> {
-    let err = client::connect(&env.target, &password(env), vec![], None)
+    let err = client::connect(&env.target, &password(env), vec![], None, None)
         .await
         .err()
         .expect("unknown host must be rejected");
@@ -70,7 +70,7 @@ async fn host_key_and_password_auth() {
     assert!(known[0].fingerprint.starts_with("SHA256:"));
 
     // Correct password.
-    let c = client::connect(&env.target, &password(&env), known.clone(), None)
+    let c = client::connect(&env.target, &password(&env), known.clone(), None, None)
         .await
         .expect("password auth");
     assert!(c.host_key.is_some());
@@ -85,6 +85,7 @@ async fn host_key_and_password_auth() {
         &Credentials::Password(Secret::new("definitely-wrong")),
         known.clone(),
         None,
+        None,
     )
     .await
     .err()
@@ -94,7 +95,7 @@ async fn host_key_and_password_auth() {
     // Changed host key.
     let mut tampered = known.clone();
     tampered[0].fingerprint = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into();
-    let err = client::connect(&env.target, &password(&env), tampered, None)
+    let err = client::connect(&env.target, &password(&env), tampered, None, None)
         .await
         .err()
         .unwrap();
@@ -106,7 +107,7 @@ async fn host_key_and_password_auth() {
         port: 1,
         ..env.target.clone()
     };
-    let err = client::connect(&bad, &password(&env), known, None)
+    let err = client::connect(&bad, &password(&env), known, None, None)
         .await
         .err()
         .unwrap();
@@ -128,13 +129,13 @@ async fn key_auth_with_passphrase() {
         passphrase: pp.map(Secret::new),
     };
 
-    let err = client::connect(&env.target, &key(None), known.clone(), None)
+    let err = client::connect(&env.target, &key(None), known.clone(), None, None)
         .await
         .err()
         .unwrap();
     assert_eq!(err.code, ErrorCode::KeyPassphraseRequired);
 
-    let err = client::connect(&env.target, &key(Some("wrong")), known.clone(), None)
+    let err = client::connect(&env.target, &key(Some("wrong")), known.clone(), None, None)
         .await
         .err()
         .unwrap();
@@ -145,6 +146,7 @@ async fn key_auth_with_passphrase() {
         &env.target,
         &key(Some(&env.key_passphrase)),
         known.clone(),
+        None,
         None,
     )
     .await
@@ -160,7 +162,7 @@ async fn key_auth_with_passphrase() {
         key: KeyMaterial::Content(Secret::new(content)),
         passphrase: Some(Secret::new(env.key_passphrase.clone())),
     };
-    let c = client::connect(&env.target, &creds, known.clone(), None)
+    let c = client::connect(&env.target, &creds, known.clone(), None, None)
         .await
         .expect("key content auth");
     let _ = c
@@ -175,6 +177,7 @@ async fn key_auth_with_passphrase() {
             passphrase: None,
         },
         known,
+        None,
         None,
     )
     .await
@@ -223,9 +226,13 @@ async fn terminal_lifecycle_through_manager() {
 
     let pw = env.password.clone();
     let (live, fresh) = manager
-        .ensure_connected("conn-1", &env.target, known.clone(), || {
-            Ok(Credentials::Password(Secret::new(pw)))
-        })
+        .ensure_connected(
+            "conn-1",
+            &env.target,
+            known.clone(),
+            || Ok(Credentials::Password(Secret::new(pw))),
+            None,
+        )
         .await
         .expect("connect");
     assert!(fresh);
@@ -244,9 +251,13 @@ async fn terminal_lifecycle_through_manager() {
         .await
         .unwrap();
     let (live2, fresh2) = manager
-        .ensure_connected("conn-1", &env.target, known, || {
-            panic!("must reuse the live connection")
-        })
+        .ensure_connected(
+            "conn-1",
+            &env.target,
+            known,
+            || panic!("must reuse the live connection"),
+            None,
+        )
         .await
         .unwrap();
     assert!(!fresh2);
@@ -320,7 +331,7 @@ async fn host_key_algorithm_options() {
             .unwrap(),
         ..env.target.clone()
     };
-    let err = client::connect(&rsa, &password(&env), known.clone(), None)
+    let err = client::connect(&rsa, &password(&env), known.clone(), None, None)
         .await
         .err()
         .unwrap();
@@ -333,7 +344,7 @@ async fn host_key_algorithm_options() {
         key_type: "ssh-rsa".into(),
         fingerprint: d["fingerprint"].as_str().unwrap().into(),
     });
-    let c = client::connect(&rsa, &password(&env), known.clone(), None)
+    let c = client::connect(&rsa, &password(&env), known.clone(), None, None)
         .await
         .expect("rsa host key");
     let _ = c
@@ -351,7 +362,7 @@ KexAlgorithms=+diffie-hellman-group14-sha1",
         .unwrap(),
         ..env.target.clone()
     };
-    let c = client::connect(&legacy, &password(&env), known.clone(), None)
+    let c = client::connect(&legacy, &password(&env), known.clone(), None, None)
         .await
         .expect("append options");
     let _ = c
@@ -364,7 +375,7 @@ KexAlgorithms=+diffie-hellman-group14-sha1",
         options: super::options::SshOptions::parse("Ciphers=aes128-cbc").unwrap(),
         ..env.target.clone()
     };
-    let err = client::connect(&bad, &password(&env), known, None)
+    let err = client::connect(&bad, &password(&env), known, None, None)
         .await
         .err()
         .unwrap();
@@ -379,7 +390,13 @@ async fn sftp_browsing_download_and_overwrite() {
     let manager = SshManager::new(Arc::new(|_| {}));
     let connection_id = "sftp-integration";
     manager
-        .ensure_connected(connection_id, &env.target, known, || Ok(password(&env)))
+        .ensure_connected(
+            connection_id,
+            &env.target,
+            known,
+            || Ok(password(&env)),
+            None,
+        )
         .await
         .expect("SSH connection");
 
@@ -436,7 +453,13 @@ async fn exec_scripts_and_private_upload() {
     let manager = SshManager::new(Arc::new(|_| {}));
     let connection_id = "exec-integration";
     let (live, _) = manager
-        .ensure_connected(connection_id, &env.target, known, || Ok(password(&env)))
+        .ensure_connected(
+            connection_id,
+            &env.target,
+            known,
+            || Ok(password(&env)),
+            None,
+        )
         .await
         .expect("SSH connection");
 

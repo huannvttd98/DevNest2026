@@ -1,4 +1,4 @@
-export type AuthType = "password" | "key";
+export type AuthType = "password" | "key" | "agent";
 export type KeySource = "path" | "vault";
 
 export interface Group {

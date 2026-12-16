@@ -1,7 +1,7 @@
 use rusqlite_migration::{M, Migrations};
 
 /// Bump together with adding a migration below.
-pub const LATEST_VERSION: usize = 3;
+pub const LATEST_VERSION: usize = 4;
 
 const V1: &str = r#"
 CREATE TABLE connection_groups (
@@ -71,6 +71,36 @@ CREATE TABLE scripts (
 );
 "#;
 
+/// v4: `auth_type = 'agent'` (keys from a running SSH agent). SQLite cannot change a CHECK
+/// constraint in place, so the table is rebuilt (nothing references `connections`).
+const V4: &str = r#"
+CREATE TABLE connections_v4 (
+    id                TEXT PRIMARY KEY NOT NULL,
+    group_id          TEXT REFERENCES connection_groups(id) ON DELETE SET NULL,
+    name              TEXT NOT NULL,
+    host              TEXT NOT NULL,
+    port              INTEGER NOT NULL DEFAULT 22 CHECK (port BETWEEN 1 AND 65535),
+    username          TEXT NOT NULL,
+    auth_type         TEXT NOT NULL CHECK (auth_type IN ('password', 'key', 'agent')),
+    key_source        TEXT CHECK (key_source IN ('path', 'vault')),
+    key_path          TEXT,
+    sort_order        INTEGER NOT NULL DEFAULT 0,
+    created_at        TEXT NOT NULL,
+    updated_at        TEXT NOT NULL,
+    last_connected_at TEXT,
+    ssh_options       TEXT NOT NULL DEFAULT ''
+);
+INSERT INTO connections_v4
+    (id, group_id, name, host, port, username, auth_type, key_source, key_path,
+     sort_order, created_at, updated_at, last_connected_at, ssh_options)
+SELECT id, group_id, name, host, port, username, auth_type, key_source, key_path,
+       sort_order, created_at, updated_at, last_connected_at, ssh_options
+FROM connections;
+DROP TABLE connections;
+ALTER TABLE connections_v4 RENAME TO connections;
+CREATE INDEX idx_connections_group ON connections(group_id);
+"#;
+
 pub fn migrations() -> Migrations<'static> {
-    Migrations::new(vec![M::up(V1), M::up(V2), M::up(V3)])
+    Migrations::new(vec![M::up(V1), M::up(V2), M::up(V3), M::up(V4)])
 }

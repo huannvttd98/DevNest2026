@@ -38,7 +38,12 @@ pub async fn ssh_test(
     )?;
     let known = known_hosts::for_host(&*state.db.conn()?, &target.host, target.port)?;
     let started = Instant::now();
-    let connected = client::connect(&target, &creds, known, None).await?;
+    let label = match input.fields.name.trim() {
+        "" => target.host.clone(),
+        name => name.to_string(),
+    };
+    let prompter = state.prompts.prompter(label);
+    let connected = client::connect(&target, &creds, known, None, Some(&prompter)).await?;
     let _ = connected
         .handle
         .disconnect(russh::Disconnect::ByApplication, "", "en")
@@ -81,6 +86,23 @@ pub async fn known_host_trust(
     )?;
     tracing::info!(replace, "host key trusted");
     Ok(())
+}
+
+/// Answer a server question raised during connect (`None` = the user cancelled).
+/// Returns `false` when the connect attempt is no longer waiting.
+#[tauri::command]
+pub async fn ssh_auth_respond(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    request_id: String,
+    answers: Option<Vec<crate::secret::Secret>>,
+) -> AppResult<bool> {
+    if window.label() != "main" {
+        return Err(AppError::validation(
+            "Verification prompts are answered in the main window",
+        ));
+    }
+    Ok(state.prompts.respond(&request_id, answers))
 }
 
 #[tauri::command]
@@ -133,12 +155,17 @@ pub async fn terminal_open(
     let target = service::target_of(&rec)?;
     let known = service::known_hosts_for(&state.db, &rec)?;
     let vault = state.vault()?;
+    let prompter = state.prompts.prompter(rec.name.clone());
 
     let (live, fresh) = state
         .ssh
-        .ensure_connected(&connection_id, &target, known, || {
-            service::credentials_for(&state.db, vault, &rec, &overrides)
-        })
+        .ensure_connected(
+            &connection_id,
+            &target,
+            known,
+            || service::credentials_for(&state.db, vault, &rec, &overrides),
+            Some(&prompter),
+        )
         .await?;
 
     if fresh {

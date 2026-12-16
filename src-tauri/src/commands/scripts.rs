@@ -146,12 +146,15 @@ pub async fn script_exec(
     let target = service::target_of(&rec)?;
     let known = service::known_hosts_for(&state.db, &rec)?;
     let vault = state.vault()?;
+    let prompter = state.prompts.prompter(rec.name.clone());
 
-    let connect = state
-        .ssh
-        .ensure_connected(&connection_id, &target, known, || {
-            service::credentials_for(&state.db, vault, &rec, &overrides)
-        });
+    let connect = state.ssh.ensure_connected(
+        &connection_id,
+        &target,
+        known,
+        || service::credentials_for(&state.db, vault, &rec, &overrides),
+        Some(&prompter),
+    );
     let (live, fresh) = match cancel {
         Some(c) => tokio::select! {
             r = connect => r?,

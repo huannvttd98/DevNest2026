@@ -17,9 +17,11 @@ use tauri::{Emitter, Manager, RunEvent};
 
 use crate::ssh::SshManager;
 use crate::ssh::manager::StatusEvent;
+use crate::ssh::prompts::{AuthPrompts, PromptEvent};
 use crate::state::AppState;
 
 pub const STATUS_EVENT: &str = "ssh://status";
+pub const AUTH_PROMPT_EVENT: &str = "ssh://auth-prompt";
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -49,7 +51,13 @@ pub fn run() {
                 let _ = handle.emit(STATUS_EVENT, ev);
             }));
 
-            app.manage(AppState::new(db, vault, ssh, data_dir, log_dir));
+            let handle = app.handle().clone();
+            let prompts = AuthPrompts::new(Arc::new(move |ev: PromptEvent| {
+                // Only the main window answers (SFTP windows never connect).
+                let _ = handle.emit_to("main", AUTH_PROMPT_EVENT, ev);
+            }));
+
+            app.manage(AppState::new(db, vault, ssh, prompts, data_dir, log_dir));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -68,6 +76,7 @@ pub fn run() {
             commands::ssh::ssh_sessions,
             commands::ssh::ssh_disconnect,
             commands::ssh::known_host_trust,
+            commands::ssh::ssh_auth_respond,
             commands::ssh::terminal_open,
             commands::ssh::terminal_write,
             commands::ssh::terminal_resize,

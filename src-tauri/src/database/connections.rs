@@ -10,6 +10,8 @@ use crate::ssh::options::{SshOptions, normalize as normalize_options};
 pub enum AuthType {
     Password,
     Key,
+    /// Keys held by a running SSH agent; nothing is stored in DevNest.
+    Agent,
 }
 
 impl AuthType {
@@ -17,13 +19,14 @@ impl AuthType {
         match self {
             AuthType::Password => "password",
             AuthType::Key => "key",
+            AuthType::Agent => "agent",
         }
     }
     fn parse(s: &str) -> Self {
-        if s == "key" {
-            AuthType::Key
-        } else {
-            AuthType::Password
+        match s {
+            "key" => AuthType::Key,
+            "agent" => AuthType::Agent,
+            _ => AuthType::Password,
         }
     }
 }
@@ -141,7 +144,7 @@ pub fn validate(conn: &Connection, f: &ConnectionFields) -> AppResult<ValidField
         _ => None,
     };
     let (key_source, key_path) = match f.auth_type {
-        AuthType::Password => (None, None),
+        AuthType::Password | AuthType::Agent => (None, None),
         AuthType::Key => {
             let source = f
                 .key_source

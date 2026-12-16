@@ -1,10 +1,12 @@
+import type { AuthType } from "./types";
+
 /** Client-side validation mirroring the backend rules (backend stays authoritative). */
 export interface ConnectionFormValues {
   name: string;
   host: string;
   port: number | string;
   username: string;
-  authType: "password" | "key";
+  authType: AuthType;
   keySource: "path" | "vault";
   keyPath: string;
   /** vault mode: true when a key is already stored or a new one is provided */

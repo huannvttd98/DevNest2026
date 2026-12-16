@@ -12,6 +12,7 @@ import { useSessionsStore } from "@/stores/sessions";
 import { useAppStore } from "@/stores/app";
 import { useToastStore } from "@/stores/toasts";
 import { useUpdaterStore } from "@/stores/updater";
+import { listenAuthPrompts } from "@/modules/ssh/authPrompts";
 
 const ui = useUiStore();
 const connections = useConnectionsStore();
@@ -25,6 +26,7 @@ const sftpConnectionId = query.get("connectionId");
 
 onMounted(async () => {
   if (isSftpWindow) return;
+  void listenAuthPrompts();
   void sessions.start();
   updater.start();
   await connections.load();

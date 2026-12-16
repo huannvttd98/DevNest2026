@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 import { shallowRef } from "vue";
 import type { HostKeyInfo } from "@/modules/connections/types";
+import type { AuthPromptRequest } from "@/modules/ssh/authPrompts";
 
 /** Promise-based modal dialogs rendered by <DialogHost>. One at a time. */
 export type DialogRequest =
@@ -36,6 +37,12 @@ export type DialogRequest =
       info: HostKeyInfo;
       changed: boolean;
       resolve: (trust: boolean) => void;
+    }
+  | {
+      /** Question from the server during login (one-time code, ...). */
+      kind: "authPrompt";
+      request: AuthPromptRequest;
+      resolve: (answers: string[] | null) => void;
     };
 
 type Without<T> = T extends unknown ? Omit<T, "resolve" | "kind"> : never;
@@ -71,5 +78,21 @@ export const useDialogStore = defineStore("dialogs", () => {
     return new Promise((resolve) => open({ kind: "hostKey", info, changed, resolve }));
   }
 
-  return { current, close, confirm, input, credential, hostKey };
+  function authPrompt(request: AuthPromptRequest): Promise<string[] | null> {
+    return new Promise((resolve) => open({ kind: "authPrompt", request, resolve }));
+  }
+
+  /** Remove matching dialogs (shown or queued) as if cancelled, e.g. when the request expired. */
+  function dismiss(match: (d: DialogRequest) => boolean, cancel: (d: DialogRequest) => void) {
+    for (let i = queue.length - 1; i >= 0; i--) {
+      if (match(queue[i])) cancel(queue.splice(i, 1)[0]);
+    }
+    const d = current.value;
+    if (d && match(d)) {
+      close();
+      cancel(d);
+    }
+  }
+
+  return { current, close, confirm, input, credential, hostKey, authPrompt, dismiss };
 });
