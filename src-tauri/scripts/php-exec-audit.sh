@@ -20,8 +20,10 @@
 #   ĐÃ CHẶN       chỉ index.php được chuyển cho PHP, .php khác bị return 404/403/deny
 #   CHƯA CHẶN     có rule chuyển mọi *.php sang PHP-FPM / không có rule deny
 #   KHÔNG RÕ      cấu hình lạ, cần xem tay
-#   KHÔNG CÓ PHP  vhost này không xử lý PHP (static / proxy), hoặc (Apache) document root
-#                 không có file .php nào, ví dụ bản build tĩnh dist/
+#   KHÔNG CÓ PHP  (Nginx) vhost này không xử lý PHP (static / proxy)
+#   KHÔNG CÓ FILE PHP  (Apache) chưa có rule chặn nhưng document root không có file .php
+#                 nào (vd. bản build tĩnh dist/). PHP vẫn bật: file .php được ghi vào sẽ chạy.
+#   LỘ SOURCE     (Nginx) .php khác không chạy nhưng bị trả về nguyên văn (source code)
 {
 set -u
 ACTIVE="${1:-0}"
@@ -40,12 +42,17 @@ framework() {
 }
 
 probe() { # $1=host $2=root  -> kết quả test thật
-  local host="$1" root="${2%/}" t f c="000" scheme port body="$TMPD/body"
+  local host="$1" root="${2%/}" t f c="000" scheme port body="$TMPD/body" via=""
   if [ "$ACTIVE" != 1 ] || [ ! -d "$root" ]; then echo "-"; return; fi
-  case "$host" in ""|_|"*"|default) host=localhost ;; esac
+  # Không có curl thì không test được – đừng báo nhầm thành "bị chặn".
+  if ! command -v curl >/dev/null 2>&1; then echo "thiếu curl – không test được"; return; fi
+  # Vhost không có ServerName: gọi qua localhost, có thể trúng vhost khác -> chỉ để tham khảo.
+  case "$host" in ""|_|"*"|default) host=localhost; via=" – qua localhost, xem tay" ;; esac
   t=$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n')
   f="$root/devnest-$t.php"
   if ! echo '<?php echo "DEVNEST_".(6*7);' > "$f" 2>/dev/null; then echo "không ghi được"; return; fi
+  # umask của root có thể là 077: web server không đọc được file -> 403 giả.
+  chmod 644 "$f" 2>/dev/null
   : > "$body"
   for scheme in https http; do
     if [ "$scheme" = https ]; then port=443; else port=80; fi
@@ -53,13 +60,14 @@ probe() { # $1=host $2=root  -> kết quả test thật
           "$scheme://$host/devnest-$t.php" 2>/dev/null) && [ "$c" != 000 ] && break
   done
   rm -f "$f"
-  if grep -q 'DEVNEST_42' "$body"; then echo "THỰC THI ĐƯỢC ($c)"
-  elif grep -q '<?php' "$body"; then echo "lộ source ($c)"
+  [ -n "$c" ] || c=000
+  if grep -q 'DEVNEST_42' "$body"; then echo "THỰC THI ĐƯỢC ($c)$via"
+  elif grep -q '<?php' "$body"; then echo "lộ source ($c)$via"
   else
     case "$c" in
       000) echo "không kết nối được" ;;
       3*)  echo "redirect ($c) - xem tay" ;;
-      *)   echo "bị chặn ($c)" ;;
+      *)   echo "bị chặn ($c)$via" ;;
     esac
   fi
 }
@@ -95,7 +103,8 @@ if command -v nginx >/dev/null 2>&1 && nginx -T > "$TMPD/nginx" 2>/dev/null; the
       if (root == "") return                     # redirect / proxy-only block
       if (!php) st = "KHÔNG CÓ PHP"
       else if (open_) st = "CHƯA CHẶN"
-      else if (idx) st = "ĐÃ CHẶN"
+      else if (idx && blk) st = "ĐÃ CHẶN"
+      else if (idx) st = "LỘ SOURCE: .php khác trả về dạng text"   # thiếu location ~ \.php$ { return 404; }
       else st = "KHÔNG RÕ"
       print (sn == "" ? "_" : sn) "|" root "|" st
     }
@@ -229,7 +238,7 @@ if [ -n "$AC" ]; then
       done < "$TMPD/ifregex"
     fi
     if [ "$(cat "$TMPD/deny")" = 1 ]; then st="ĐÃ CHẶN"
-    elif [ -d "$dr" ] && ! has_php "$dr"; then st="KHÔNG CÓ PHP"  # vd. bản build tĩnh dist/
+    elif [ -d "$dr" ] && ! has_php "$dr"; then st="KHÔNG CÓ FILE PHP"  # vd. bản build tĩnh dist/
     else st="CHƯA CHẶN"; fi
     printf '%s|%s|%s\n' "$name" "$dr" "$st"
   done | sort -u | while IFS='|' read -r name dr st; do

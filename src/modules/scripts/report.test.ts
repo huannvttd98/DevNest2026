@@ -44,6 +44,10 @@ describe("tones", () => {
     expect(cellTone("KHÔNG RÕ")).toBe("warn");
     expect(cellTone("Laravel")).toBeNull();
     expect(rowTone(["x", "ĐÃ CHẶN", "THỰC THI ĐƯỢC (200)"])).toBe("danger");
+    expect(cellTone("LỘ SOURCE: .php khác trả về dạng text")).toBe("danger");
+    expect(cellTone("KHÔNG CÓ FILE PHP")).toBeNull();
+    expect(cellTone("thiếu curl – không test được")).toBe("warn");
+    expect(cellTone("bị chặn (403) – qua localhost, xem tay")).toBe("warn");
   });
 
   it("classifies fix wording", () => {
