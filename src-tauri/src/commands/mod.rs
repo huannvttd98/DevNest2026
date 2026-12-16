@@ -1,5 +1,6 @@
 pub mod app;
 pub mod connections;
+pub mod notes;
 pub mod scripts;
 pub mod ssh;
 

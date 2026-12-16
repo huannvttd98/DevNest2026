@@ -38,6 +38,10 @@ Built with Tauri 2 · Vue 3 · TypeScript · Rust · Tailwind CSS · xterm.js ·
   **My scripts**: create, edit, duplicate (also from a built-in script) and delete your own bash
   scripts in the app (stored in the local database), import a `.sh` file, pass arguments (`$1`, `$2`…)
   and optionally declare result columns so that `value|value` lines are merged into one table.
+- **Notes & commands** — save commands you use often and free-text notes (local database). Click a
+  command to paste it into the active terminal without pressing Enter (▶ runs it, or copy it);
+  a multi-line paste into a shell without bracketed paste asks first. Notes are global or linked to
+  one server (listed first while its terminal is active), with folders, pinning and search.
 - **Info panel** (toggle) — host, port, user, auth, status, host-key fingerprint.
 - Dark / light / system theme, loading / empty / error states.
 

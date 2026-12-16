@@ -1,7 +1,7 @@
 use rusqlite_migration::{M, Migrations};
 
 /// Bump together with adding a migration below.
-pub const LATEST_VERSION: usize = 4;
+pub const LATEST_VERSION: usize = 5;
 
 const V1: &str = r#"
 CREATE TABLE connection_groups (
@@ -101,6 +101,23 @@ ALTER TABLE connections_v4 RENAME TO connections;
 CREATE INDEX idx_connections_group ON connections(group_id);
 "#;
 
+/// v5: notes (saved commands and free text), optionally linked to a connection.
+/// No foreign key on `connection_id`: see `database::notes`.
+const V5: &str = r#"
+CREATE TABLE notes (
+    id            TEXT PRIMARY KEY NOT NULL,
+    kind          TEXT NOT NULL CHECK (kind IN ('command', 'text')),
+    title         TEXT NOT NULL,
+    content       TEXT NOT NULL,
+    folder        TEXT NOT NULL DEFAULT '',
+    connection_id TEXT,
+    pinned        INTEGER NOT NULL DEFAULT 0,
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL
+);
+CREATE INDEX idx_notes_connection ON notes(connection_id);
+"#;
+
 pub fn migrations() -> Migrations<'static> {
-    Migrations::new(vec![M::up(V1), M::up(V2), M::up(V3), M::up(V4)])
+    Migrations::new(vec![M::up(V1), M::up(V2), M::up(V3), M::up(V4), M::up(V5)])
 }

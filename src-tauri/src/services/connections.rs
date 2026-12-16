@@ -143,6 +143,7 @@ pub fn delete(db: &Db, id: &str) -> AppResult<()> {
     let mut conn = db.conn()?;
     let tx = conn.transaction()?;
     secrets::delete_all(&tx, id)?;
+    crate::database::notes::unlink_connection(&tx, id)?;
     repo::delete(&tx, id)?;
     tx.commit()?;
     Ok(())
@@ -429,6 +430,29 @@ mod tests {
             credentials_for(&db, &vault, &rec, &CredentialOverrides::default()).unwrap(),
             Credentials::Agent
         ));
+    }
+
+    #[test]
+    fn deleting_a_connection_keeps_its_notes_as_global() {
+        use crate::database::notes::{self, NoteKind, SaveNoteInput};
+        let db = Db::open_in_memory().unwrap();
+        let vault = Vault::open(&MemoryStore::default()).unwrap();
+        let rec = save(&db, &vault, None, &input(AuthType::Agent)).unwrap();
+        let note = notes::create(
+            &db.conn().unwrap(),
+            &SaveNoteInput {
+                kind: NoteKind::Command,
+                title: String::new(),
+                content: "tail -f /var/log/nginx/error.log".into(),
+                folder: String::new(),
+                connection_id: Some(rec.id.clone()),
+                pinned: false,
+            },
+        )
+        .unwrap();
+        delete(&db, &rec.id).unwrap();
+        let note = notes::get(&db.conn().unwrap(), &note.id).unwrap();
+        assert_eq!(note.connection_id, None);
     }
 
     #[test]

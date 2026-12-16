@@ -8,6 +8,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { ChevronDown, ChevronUp, Files, LoaderCircle, RotateCw, Search, Unplug, X } from "lucide-vue-next";
 import { createTerminalChannel, sshApi } from "@/modules/ssh/api";
 import { openSftpFileBrowser } from "@/modules/ssh/file-browser";
+import { registerTerminal } from "@/modules/terminal/bridge";
 import { CancelledError, runWithPrompts } from "@/modules/ssh/prompts";
 import { useConnectionsStore } from "@/stores/connections";
 import { useTabsStore, type TerminalTab } from "@/stores/tabs";
@@ -37,6 +38,7 @@ let resizeTimer: number | undefined;
 let lastSize = { cols: 0, rows: 0 };
 /** Incremented per connect attempt so late events from an old shell are ignored. */
 let generation = 0;
+let unregister: (() => void) | undefined;
 
 const DARK: ITheme = {
   background: "#14171a",
@@ -274,6 +276,15 @@ onMounted(() => {
     if (copySelection()) e.preventDefault();
   });
 
+  // Lets the Notes panel paste saved commands into this tab.
+  unregister = registerTerminal(props.tab.id, {
+    connected: () => props.tab.state === "connected" && !!props.tab.terminalId,
+    bracketedPaste: () => !!term?.modes.bracketedPasteMode,
+    paste: (text) => term?.paste(text),
+    enter: () => send("\r"),
+    focus: () => term?.focus(),
+  });
+
   resizeObserver = new ResizeObserver(scheduleFit);
   resizeObserver.observe(host.value!);
   doFit();
@@ -300,6 +311,7 @@ watch(
 );
 
 onBeforeUnmount(() => {
+  unregister?.();
   generation++;
   clearTimeout(fitTimer);
   clearTimeout(resizeTimer);
